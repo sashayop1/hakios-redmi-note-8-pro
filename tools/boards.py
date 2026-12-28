@@ -67,7 +67,7 @@ SOC_SCHEMA = {
                  'psci': (('smc', 'hvc'), True), 'debug_core0': (A, False)},
     'blocks': {key: (A, False) for key in (
         'topckgen', 'infracfg_ao', 'gpio', 'spm', 'toprgu', 'apmixed', 'pwrap', 'keypad', 'scp_sram', 'scp_cfg',
-        'scp_clkctrl', 'ap_dma_btif_tx', 'i2c2', 'btif', 'i2c4', 'spi2', 'msdc0', 'msdc1', 'mipi_rx', 'mfgcfg',
+        'scp_clkctrl', 'ap_dma_btif_tx', 'i2c2', 'btif', 'i2c4', 'spi2', 'spi5', 'msdc0', 'msdc1', 'mipi_rx', 'mfgcfg',
         'mali', 'mmsys', 'disp_mutex0', 'smi_common', 'disp_ovl0', 'conn', 'conn_mcu', 'conn_hif_on',
         'conn_top_misc_off', 'conn_wbg', 'conn_misc_on', 'camsys', 'smi_larb3', 'seninf', 'camsv0', 'camsv1')},
     'cpufreq': {'armpll_big_con1': (X, True), 'big_mhz': (D, True)},
@@ -92,6 +92,7 @@ BOARD_SCHEMA = {
 FEATURE_BLOCKS = {
     'emmc-msdc': ('msdc0',),
     'touch-td4160': ('spi2', 'gpio'),
+    'touch-nvt': ('spi5', 'gpio'),
     'keys-mt6358': ('keypad', 'pwrap', 'apmixed', 'topckgen'),
     'gpu-mali-g52': ('topckgen', 'infracfg_ao', 'spm', 'mfgcfg', 'mali'),
     'connsys-mt6631': ('spm', 'pwrap', 'gpio', 'toprgu', 'infracfg_ao', 'btif', 'ap_dma_btif_tx', 'conn', 'conn_mcu',

@@ -3623,6 +3623,149 @@ rails_off:
 static const char cam_probe_flag[] = "HAKIOS:CAM-PROBE";
 #endif /* CAM_PROBE */
 
+#if NVT_PROBE || NVT_TOUCH_FW
+#include "../build/loader/nvt_fw.h"
+#define NVT_SPI5_BASE  0x11019000ULL
+#define NVT_SPI_CFG0   0x00
+#define NVT_SPI_CFG1   0x04
+#define NVT_SPI_TX     0x10
+#define NVT_SPI_RX     0x14
+#define NVT_SPI_CMD    0x18
+#define NVT_SPI_STS0   0x1c
+#define NVT_SPI_PAD    0x24
+#define NVT_SPI_CFG2   0x28
+
+static int nvt_spi5_xfer(const uint8_t *tx, uint8_t *rx, uint32_t len, uint32_t mode_flags)
+{
+	uint32_t words = (len + 3) / 4;
+	uint32_t ticks = 4; /* 3.25 MHz (under ts_novatek 5 MHz max) */
+
+	wr32(NVT_SPI5_BASE + NVT_SPI_CMD, (1u << 2)); /* RST */
+	wr32(NVT_SPI5_BASE + NVT_SPI_CMD, 0);
+	wr32(NVT_SPI5_BASE + NVT_SPI_CFG2, ((ticks - 1) << 0) | ((ticks - 1) << 16));
+	wr32(NVT_SPI5_BASE + NVT_SPI_CFG0, ((ticks - 1) << 0) | ((ticks - 1) << 16));
+	wr32(NVT_SPI5_BASE + NVT_SPI_PAD, 0);
+	wr32(NVT_SPI5_BASE + NVT_SPI_CMD, (1u << 12) | (1u << 13) | mode_flags); /* TXMSBF | RXMSBF */
+	wr32(NVT_SPI5_BASE + NVT_SPI_CFG1, ((len - 1) << 16) | ((ticks - 1) << 0));
+
+	for (uint32_t w = 0; w < words; w++) {
+		uint32_t v = 0;
+		for (uint32_t b = 0; b < 4; b++) {
+			uint32_t i = w * 4 + b;
+			v |= (uint32_t)(tx && i < len ? tx[i] : 0xff) << (8 * b);
+		}
+		wr32(NVT_SPI5_BASE + NVT_SPI_TX, v);
+	}
+	wr32(NVT_SPI5_BASE + NVT_SPI_CMD, rd32(NVT_SPI5_BASE + NVT_SPI_CMD) | 1u);
+	for (uint32_t spin = 0; !(rd32(NVT_SPI5_BASE + NVT_SPI_STS0) & 1u); spin++) {
+		if (spin > 2000000) return 0;
+	}
+	for (uint32_t w = 0; w < words; w++) {
+		uint32_t v = rd32(NVT_SPI5_BASE + NVT_SPI_RX);
+		for (uint32_t b = 0; b < 4; b++) {
+			uint32_t i = w * 4 + b;
+			if (rx && i < len) rx[i] = (uint8_t)(v >> (8 * b));
+		}
+	}
+	return 1;
+}
+
+static void nvt_set_page(uint32_t addr)
+{
+	uint8_t pg[3] = { 0xff, (uint8_t)((addr >> 15) & 0xff), (uint8_t)((addr >> 7) & 0xff) };
+	nvt_spi5_xfer(pg, NULL, 3, 0);
+}
+
+static void nvt_write_byte(uint32_t addr, uint8_t val)
+{
+	uint8_t tx[2] = { (uint8_t)((addr & 0x7f) | 0x80), val };
+	nvt_set_page(addr);
+	nvt_spi5_xfer(tx, NULL, 2, 0);
+}
+
+static void nvt_read_mem(uint32_t addr, uint8_t *out_buf, uint32_t len)
+{
+	uint8_t tx[32], rx[32];
+	if (len + 2 > 32) return;
+	for (uint32_t i = 0; i < len + 2; i++) tx[i] = 0xff;
+	tx[0] = (uint8_t)(addr & 0x7f);
+	nvt_set_page(addr);
+	nvt_spi5_xfer(tx, rx, len + 2, 0);
+	for (uint32_t i = 0; i < len; i++) out_buf[i] = rx[i + 2];
+}
+
+static void nvt_write_sram(uint32_t sram_addr, const uint8_t *data, uint32_t len)
+{
+	uint8_t tx[17];
+	uint32_t off = 0, last_page = ~0u;
+	while (off < len) {
+		uint32_t addr = sram_addr + off;
+		uint32_t page = addr >> 7;
+		uint32_t chunk = 16;
+		uint32_t page_rem = 128 - (addr & 0x7f);
+		if (chunk > page_rem) chunk = page_rem;
+		if (chunk > len - off) chunk = len - off;
+		if (page != last_page) {
+			nvt_set_page(addr);
+			last_page = page;
+		}
+		tx[0] = (uint8_t)((addr & 0x7f) | 0x80);
+		for (uint32_t i = 0; i < chunk; i++) tx[1 + i] = data[off + i];
+		nvt_spi5_xfer(tx, NULL, 1 + chunk, 0);
+		off += chunk;
+	}
+}
+
+static uint32_t rd_le32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void nvt_probe(void)
+{
+	uint8_t buf[16] = { 0 };
+	uint32_t hdr_end = rd_le32(nvt_fw_bin);
+	uint32_t ilm_bin = hdr_end;
+	uint32_t ilm_sram = rd_le32(nvt_fw_bin + 4);
+	uint32_t ilm_sz = rd_le32(nvt_fw_bin + 8) + 1;
+	uint32_t dlm_bin = rd_le32(nvt_fw_bin + 12);
+	uint32_t dlm_sram = rd_le32(nvt_fw_bin + 16);
+	uint32_t dlm_sz = rd_le32(nvt_fw_bin + 20) + 1;
+
+	nvt_read_mem(0x1f64e, buf, 6);
+	out("nvt id=");
+	for (int i = 0; i < 6; i++) { out_hex(buf[i]); out(" "); }
+	out("\n");
+
+	/* sw_reset_idle */
+	nvt_write_byte(0x3f0fe, 0xaa);
+	dbg_delay_ms(15);
+
+	out("nvt uploading ilm="); out_hex(ilm_sz); out(" dlm="); out_hex(dlm_sz); out("\n");
+	nvt_write_sram(ilm_sram, nvt_fw_bin + ilm_bin, ilm_sz);
+	nvt_write_sram(dlm_sram, nvt_fw_bin + dlm_bin, dlm_sz);
+	for (uint32_t p = 0x30; p + 16 <= hdr_end; p += 16) {
+		uint32_t sram = rd_le32(nvt_fw_bin + p);
+		uint32_t sz_m1 = rd_le32(nvt_fw_bin + p + 4);
+		uint32_t bin = rd_le32(nvt_fw_bin + p + 8);
+		if (sram && bin && sz_m1) {
+			nvt_write_sram(sram, nvt_fw_bin + bin, sz_m1 + 1);
+		}
+	}
+
+	/* nvt_boot_ready -> start firmware */
+	nvt_write_byte(0x3f10d, 0x01);
+	dbg_delay_ms(200);
+
+	nvt_read_mem(0x21c50, buf, 4);
+	out("nvt rst_sts="); out_hex(buf[0]); out(" "); out_hex(buf[1]); out("\n");
+	nvt_read_mem(0x21c78, buf, 8);
+	out("nvt fwinfo=");
+	for (int i = 0; i < 8; i++) { out_hex(buf[i]); out(" "); }
+	out("\n");
+}
+#endif
+
 void mtkloader_main(uint64_t dtb)
 {
 	uint32_t mark = marker_get();
@@ -3651,6 +3794,15 @@ void mtkloader_main(uint64_t dtb)
 	touch_probe();
 	dbg_delay_ms(4000);
 	chain_android();
+#endif
+#if NVT_PROBE
+	fb_rect(0, 0, PANEL_W, PANEL_H, 0xff000000u);
+	fbc.x = 0;
+	fbc.y = fbc.top = 0;
+	out("== mtkloader: novatek spi5 probe ==\n");
+	nvt_probe();
+	dbg_delay_ms(1000);
+	wdt_reset();
 #endif
 #if GPU_PROBE
 	if (pmsg_take(gpu_probe_flag, sizeof(gpu_probe_flag) - 1)) {
@@ -3713,6 +3865,9 @@ void mtkloader_main(uint64_t dtb)
 	out("\n");
 #if HAKIOS_HAS_CONNSYS_MT6631
 	connsys_dt_report(dtb);         /* Wi-Fi step 1: what Android's tree says of CONNSYS (mtkconnsys.h) */
+#endif
+#if NVT_TOUCH_FW
+	nvt_probe();
 #endif
 	run_xnu();
 }

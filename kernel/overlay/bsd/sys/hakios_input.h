@@ -41,6 +41,7 @@ void hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y);
 void hakios_input_init(void);
 void hakios_virtio_input_init(void);   /* boot-arg virtio_input=1: QEMU's virtio pointer and keyboard */
 void mtk_tcm_init(void);            /* boot-arg touchscreen=2: the first phone's OmniVision TD4160 */
+void mtk_nvt_init(void);            /* boot-arg touchscreen=3: Novatek NT36672A on SPI5 */
 void mtk_mali_init(void);            /* boot-arg mali=1: the first phone's Mali-G52 brought up */
 void mtk_keys_init(void);         /* boot-arg buttons=2: the first phone's power and volume keys */
 /*

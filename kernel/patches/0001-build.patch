@@ -69,6 +69,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 +bsd/dev/hakios_input.c		standard
 +bsd/dev/hakios_virtio_input.c	standard
 +bsd/dev/mtk_tcm.c	standard
++bsd/dev/mtk_nvt.c	standard
 +bsd/dev/mtk_keys.c	standard
 +bsd/dev/mtk_mali.c	standard
 +bsd/dev/mtk_connsys.c	standard

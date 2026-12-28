@@ -217,6 +217,7 @@ hakios_input_init(void)
 	hakios_board_init();
 	hakios_virtio_input_init();
 	mtk_tcm_init();
+	mtk_nvt_init();
 	mtk_keys_init();
 	hakios_net_init();
 	mtk_mali_init();
