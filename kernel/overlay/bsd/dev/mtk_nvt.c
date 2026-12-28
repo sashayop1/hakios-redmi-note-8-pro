@@ -68,7 +68,7 @@ wr(vm_offset_t base, uint32_t at, uint32_t value)
 static inline bool
 irq_asserted(void)
 {
-	return ((rd(gpio, GPIO_DIN0) >> PIN_IRQ) & 1u) == 0;
+	return ((rd(gpio, GPIO_DIN0) >> PIN_IRQ) & 1u) != 0;
 }
 
 static bool
@@ -195,7 +195,7 @@ process_report(const uint8_t *pt)
 			last_y[which] = y;
 			seen[which] = true;
 			touches++;
-			if (!down[which] && touches <= 5) {
+			if (!down[which] && touches <= 10) {
 				printf("nvt: touch down f=%u (%u, %u)\n", which, x, y);
 			}
 			hakios_touch_post(down[which] ? HAKIOS_TOUCH_MOVE : HAKIOS_TOUCH_DOWN,
@@ -205,6 +205,9 @@ process_report(const uint8_t *pt)
 	}
 	for (unsigned which = 0; which < MAX_FINGERS; which++) {
 		if (down[which] && !seen[which]) {
+			if (touches <= 10) {
+				printf("nvt: touch up f=%u (%u, %u)\n", which, last_x[which], last_y[which]);
+			}
 			hakios_touch_post(HAKIOS_TOUCH_UP, which,
 			    picture_x(last_x[which]), picture_y(last_y[which]));
 			down[which] = false;
@@ -241,14 +244,12 @@ nvt_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 
 	for (unsigned tick = 1;; tick++) {
-		if (irq_asserted()) {
-			if (nvt_read(NVT_EVENT_BUF_ADDR, buf + 1, 30)) {
-				process_report(buf);
-			}
+		if (nvt_read(NVT_EVENT_BUF_ADDR, buf + 1, 30)) {
+			process_report(buf);
 		}
 		if (tick % (60 * (1000000 / poll_us)) == 0) {
 			printf("nvt: %u reports, %u touches, irq=%s\n",
-			    reports, touches, irq_asserted() ? "low" : "high");
+			    reports, touches, irq_asserted() ? "high" : "low");
 		}
 		delay(poll_us);
 	}
