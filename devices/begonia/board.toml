@@ -1,0 +1,52 @@
+# Xiaomi Redmi Note 8 Pro (begonia): MediaTek Helio G90T (MT6785),
+# Mali-G76 MC4, 6.53" 1080x2340 IPS LCD, UFS 2.1, 6 GB RAM.
+# Addresses verified from /sys/firmware/fdt and /proc/iomem.
+#
+# Note: Redmi Note 8 Pro is non-A/B (uses `boot`, not `boot_a`).
+name = "begonia"
+description = "Xiaomi Redmi Note 8 Pro (begonia)"
+soc = "mt6785"
+
+features = []
+
+[loader]
+kernel_load = 0x40080000            # /proc/iomem "Kernel code" & boot.img header kaddr
+chain_stub = 0x4a000000             # free DRAM in 0x40000000..0x4cdfffff
+xnu_base = 0xc0000000               # /proc/iomem System RAM: 0xc0000000..0xffdfffff + 0xfff00000..0x1bfffefff
+xnu_size = 0xfc000000               # ~3.94 GB contiguous above 0xc0000000 (verify hole at 0xffe00000)
+marker = 0x80000000                 # DRAM in 0x7ffc0000..0x8cffffff; fbdiag phase 2 verifies persistence
+panic_log = 0x80100000
+panic_log_size = 0x80000
+scratch = 0x50000000                # free DRAM in 0x4d100000..0x55ffffff
+test_buffer = 0xa0000000            # free DRAM in 0x9ff00000..0xaaffffff
+core_order = [0, 7, 6, 1, 2, 3, 4, 5]   # boot core, 2x Cortex-A76, remaining Cortex-A55
+system_partition = "xnusys"
+big_cores_clock = false             # keep false until MT6785 cpufreq PLL offset is verified
+
+# ramoops region from cmdline/fdt: 0x4d010000, size 0xe0000 (ends 0x4d0f0000)
+# pmsg_size = 0x10000 -> 0x4d0e0000..0x4d0f0000
+# console_size = 0x40000 -> 0x4d09f000..0x4d0df000 (or 0x4d090000 if no ftrace)
+[ramoops]
+console = 0x4d09f000
+console_size = 0x40000
+pmsg = 0x4d0e0000
+pmsg_size = 0x10000
+
+# Display framebuffer from /reserved-memory/mblock-15-framebuffer
+[display]
+fb_base = 0x7e384000
+fb_size = 0x18c0000
+fb_pitch = 4320                     # 1080 * 4 bytes/px (confirmed from OVL0 L1_PITCH)
+width = 1080
+height = 2340
+
+[fbdiag]
+marker = 0x4d0df000
+probes = [0x42000000, 0x50000000, 0x80000000, 0xc0000000, 0xd0000000, 0x140000000]
+dump = []
+
+[boot]
+android_device = "OP60F9L1"         # `adb shell getprop ro.product.device` on current ROM
+cpus = 1
+seconds = 120
+bootargs = []
