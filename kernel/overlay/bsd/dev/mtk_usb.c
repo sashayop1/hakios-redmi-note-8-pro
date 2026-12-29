@@ -372,52 +372,53 @@ stream_ramoops_chunk(void)
 static void
 mtk_usb_thread(void *arg __unused, wait_result_t wr __unused)
 {
-	/* Configure USB2 PHY (tphy v2 @ +0x300) for USB device mode with VBUS/BVALID */
+	/* Match Android phy_init_soc() + phy_recover(): bit29 of phy+4, keep 0x368[25]=1, force VBUSVALID|BVALID|AVALID|IDDIG (0x2e2e), 0x320[18]=1 & [9:8]=0, 0x318[23,20]=0 & [7:4]=0xf */
 	if (g_phy) {
-		g_phy[0x368 / 4] = (g_phy[0x368 / 4] & ~((1u << 26) | (0xfu << 20) | (1u << 18))) | (1u << 3);
-		g_phy[0x36c / 4] = 0x3e3au;
+		g_phy[0x004 / 4] |= 0x20000000u;
+		g_phy[0x368 / 4] &= 0x02000000u;
+		g_phy[0x36c / 4] = 0x2e2eu;
+		g_phy[0x320 / 4] &= ~0x70300u; /* clear RG_USB20_BC11_SW_EN (bit 18) so D+/D- connects to UTMI */
+		g_phy[0x318 / 4] = (g_phy[0x318 / 4] & ~((1u << 23) | (1u << 20))) | 0xf0u;
 		__asm__ volatile("dsb sy" ::: "memory");
 	}
-	/* Power up MTU3 IPPC first so MAC registers are clocked and readable */
+	/* Power up MTU3 IPPC and do SSUSB IP SW reset (as in Android ssusb_ip_sw_reset) */
+	ippc_wr(IPPC_PW_CTRL0, ippc_rd(IPPC_PW_CTRL0) | 1u);
+	delay(100);
 	ippc_wr(IPPC_PW_CTRL0, ippc_rd(IPPC_PW_CTRL0) & ~1u);
 	ippc_wr(IPPC_PW_CTRL1, ippc_rd(IPPC_PW_CTRL1) & ~1u);
 	ippc_wr(IPPC_PW_CTRL2, ippc_rd(IPPC_PW_CTRL2) & ~1u);
 	delay_for_interval(10, NSEC_PER_MSEC);
 
-	printf("mtkusb: post-unpdn ippc[00=%#x 04=%#x 08=%#x 10=%#x 30=%#x 50=%#x] mac[00=%#x 04=%#x 08=%#x 0c=%#x 10=%#x 14=%#x 18=%#x 1c=%#x 20=%#x 24=%#x] u2[00=%#x 04=%#x 10=%#x 14=%#x]\n",
-	    ippc_rd(0x00), ippc_rd(0x04), ippc_rd(0x08), ippc_rd(0x10), ippc_rd(0x30), ippc_rd(0x50),
-	    u3d_rd(0x1400), u3d_rd(0x1404), u3d_rd(0x1408), u3d_rd(0x140c),
-	    u3d_rd(0x1410), u3d_rd(0x1414), u3d_rd(0x1418), u3d_rd(0x141c),
-	    u3d_rd(0x1420), u3d_rd(0x1424),
-	    u3d_rd(0x2400), u3d_rd(0x2404), u3d_rd(0x2410), u3d_rd(0x2414));
-	/* Re-enumerate cleanly as USB 2.0 HS CDC-ACM device */
+	/* Re-enumerate cleanly as USB 2.0 HS CDC-ACM device (leaving LK's PHY/ippc50 intact) */
 	u3d_wr(U3D_POWER_MANAGEMENT, u3d_rd(U3D_POWER_MANAGEMENT) & ~PM_SOFT_CONN);
 	delay_for_interval(100, NSEC_PER_MSEC);
 	ippc_wr(IPPC_PW_CTRL1, ippc_rd(IPPC_PW_CTRL1) & ~1u);
 	ippc_wr(IPPC_PW_CTRL2, ippc_rd(IPPC_PW_CTRL2) & ~1u);
 	ippc_wr(IPPC_U3_CTRL_0P, ippc_rd(IPPC_U3_CTRL_0P) | IPPC_PORT_DIS | IPPC_PORT_PDN);
 	ippc_wr(IPPC_U2_CTRL_0P, ippc_rd(IPPC_U2_CTRL_0P) & ~(IPPC_PORT_DIS | IPPC_PORT_PDN | IPPC_PORT_HOST_SEL));
-	u3d_wr(U3D_DEVICE_CONF, u3d_rd(U3D_DEVICE_CONF) & ~DEV_ADDR_MASK);
+	u3d_wr(U3D_EPISR, u3d_rd(U3D_EPISR));
+	u3d_wr(0x0008u, 0x37u); /* LV1IESR */
+	u3d_wr(0x1610u, (u3d_rd(0x1610u) & ~0x3u) | 0x300u);
+	u3d_wr(0x1410u, u3d_rd(0x1410u) & ~0x4u);
+	u3d_wr(0x2424u, u3d_rd(0x2424u) & ~0xf0000u);
+	u3d_wr(0x0400u, u3d_rd(0x0400u) | 1u);
+	u3d_wr(0x153cu, 0x000624ffu);
+	u3d_wr(0x0718u, 0x00160006u);
+	u3d_wr(U3D_DEVICE_CONF, (u3d_rd(U3D_DEVICE_CONF) & ~(DEV_ADDR_MASK | 0x7u)) | 3u); /* DEV_SPEED = HS (3) */
 	u3d_wr(U3D_EP0CSR, 64u);
 	u3d_wr(U3D_COMMON_USB_INTR_EN, INTR_RESET | INTR_SUSPEND | INTR_RESUME);
+	u3d_wr(0x0c84u, u3d_rd(0x0c84u) | 0x3u); /* U3D_MISC_CTRL: VBUS_FRC_EN | VBUS_ON */
+	u3d_wr(0x2414u, u3d_rd(0x2414u) | 0x400u); /* U3D_USB2_TEST_MODE: FORCE_IDDIG/UTMI */
 	u3d_wr(U3D_DEVICE_CONTROL, u3d_rd(U3D_DEVICE_CONTROL) | 1u); /* SESSION */
-	u3d_wr(U3D_POWER_MANAGEMENT, (u3d_rd(U3D_POWER_MANAGEMENT) & ~0x7fu) | PM_HS_ENABLE | PM_SOFT_CONN | PM_SUSPENDM_EN);
+	u3d_wr(U3D_POWER_MANAGEMENT, (u3d_rd(U3D_POWER_MANAGEMENT) & ~0xffu) | PM_HS_ENABLE | PM_SOFT_CONN | PM_SUSPENDM_EN);
 
 	delay_for_interval(50, NSEC_PER_MSEC);
-	printf("mtkusb: armed pm=%#x devctl=%#x com=%#x lv1=%#x ep=%#x ep0=%#x\n",
+	printf("mtkusb: armed pm=%#x devctl=%#x com=%#x lv1=%#x ep=%#x ep0=%#x devconf=%#x ippc[0=%#x 4=%#x 8=%#x 10=%#x 14=%#x 30=%#x 50=%#x] phy[004=%#x 318=%#x 320=%#x 368=%#x 36c=%#x]\n",
 	    u3d_rd(U3D_POWER_MANAGEMENT), u3d_rd(U3D_DEVICE_CONTROL), u3d_rd(U3D_COMMON_USB_INTR),
-	    u3d_rd(U3D_LV1ISR), u3d_rd(U3D_EPISR), u3d_rd(U3D_EP0CSR));
-	if (g_phy) {
-		int shown = 0;
-		for (uint32_t off = 0; off < 0x2000 && shown < 12; off += 4) {
-			uint32_t v = g_phy[off / 4];
-			if (v != 0) {
-				printf("mtkusb: phy[%#x]=%#x\n", off, v);
-				shown++;
-			}
-		}
-	}
-
+	    u3d_rd(U3D_LV1ISR), u3d_rd(U3D_EPISR), u3d_rd(U3D_EP0CSR), u3d_rd(U3D_DEVICE_CONF),
+	    ippc_rd(0x00), ippc_rd(0x04), ippc_rd(0x08), ippc_rd(0x10), ippc_rd(0x14), ippc_rd(0x30), ippc_rd(0x50),
+	    g_phy ? g_phy[0x004/4] : 0, g_phy ? g_phy[0x318/4] : 0, g_phy ? g_phy[0x320/4] : 0,
+	    g_phy ? g_phy[0x368/4] : 0, g_phy ? g_phy[0x36c/4] : 0);
 	printf("mtkusb: MTU3 CDC-ACM live log stream active\n");
 
 	for (;;) {
@@ -430,7 +431,7 @@ mtk_usb_thread(void *arg __unused, wait_result_t wr __unused)
 				g_configured = false;
 				g_dtr = false;
 				g_set_addr_pending = false;
-				u3d_wr(U3D_DEVICE_CONF, u3d_rd(U3D_DEVICE_CONF) & ~DEV_ADDR_MASK);
+				u3d_wr(U3D_DEVICE_CONF, (u3d_rd(U3D_DEVICE_CONF) & ~(DEV_ADDR_MASK | 0x7u)) | 3u); /* DEV_SPEED = HS (3) */
 				u3d_wr(U3D_EP0CSR, 64u);
 			}
 		}

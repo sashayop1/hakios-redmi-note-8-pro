@@ -227,6 +227,7 @@ hakios_input_init(void)
 	mtk_battery_init();
 	mtk_charger_init();
 	mtk_usb_init();
+	mtk_audio_init();
 }
 
 /* One transaction at a time on the PMIC wrapper (mtk_camera.c, mtk_keys.c, mtk_connsys.c each drive its WACS2 channel by hand). */

@@ -41,6 +41,9 @@ fi
 
 CFLAGS=(--target=aarch64-linux-gnu -ffreestanding -nostdlib -fno-builtin -mgeneral-regs-only -mstrict-align -Os -Wall -Wextra
 	-I"$PLATFORM" -I"$OUT")
+if [ -f "$OUT/nvt_fw.h" ] && grep -q "touch-nvt" "$ROOT/devices/$BOARD/board.toml" 2>/dev/null; then
+	CFLAGS+=(-DNVT_TOUCH_FW=1)
+fi
 LOAD=$(sed -n 's/^#define HAKIOS_LOADER_KERNEL_LOAD *\(0x[0-9a-f]*\)ULL$/\1/p' "$PLATFORM/hakios_platform.h")
 clang "${CFLAGS[@]}" "$@" -c "$HERE/start.S" -o "$OUT/start.o"
 clang "${CFLAGS[@]}" "$@" -c "$HERE/mtkloader.c" -o "$OUT/mtkloader.o"

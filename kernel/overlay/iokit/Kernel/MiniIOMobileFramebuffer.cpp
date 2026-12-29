@@ -1743,6 +1743,65 @@ IOMobileFramebufferUserClient::vsync(void)
 	}
 }
 
+static void
+mtk_lm36273_apply(uint64_t val_q16, bool power_on)
+{
+	static volatile uint32_t * s_i2c0;
+	static uint32_t s_last_bl = 1879;
+	static bool s_last_pwr = true;
+
+	if (s_i2c0 == NULL) {
+		s_i2c0 = (volatile uint32_t *) ml_io_map(0x11007000u, 0x100);
+	}
+	if (s_i2c0 == NULL) {
+		return;
+	}
+	auto i2c0_wr = [&](uint8_t reg, uint8_t data) {
+		s_i2c0[0x38 / 4] = 1;       /* FIFO_ADDR_CLR */
+		s_i2c0[0x0c / 4] = 0xffffu; /* INTR_STAT */
+		s_i2c0[0x10 / 4] = 0x28u;   /* ACKERR_DET | CLK_EXT */
+		s_i2c0[0x04 / 4] = (0x11u << 1);
+		s_i2c0[0x14 / 4] = 2;       /* TRANSFER_LEN */
+		s_i2c0[0x6c / 4] = 0;       /* TRANSFER_LEN_AUX */
+		s_i2c0[0x18 / 4] = 1;       /* TRANSAC_LEN */
+		s_i2c0[0x00 / 4] = reg;
+		s_i2c0[0x00 / 4] = data;
+		__builtin_arm_dsb(0xf);
+		s_i2c0[0x24 / 4] = 1;       /* START */
+		for (int i = 0; i < 2000; i++) {
+			uint32_t st = s_i2c0[0x0c / 4];
+			if (st & 0x7u) {
+				s_i2c0[0x0c / 4] = st;
+				return (st & 0x7u) == 1u ? 0 : -1;
+			}
+			IODelay(5);
+		}
+		return -1;
+	};
+	if (!power_on) {
+		if (s_last_pwr) {
+			i2c0_wr(0x08u, 0x00u);
+			s_last_pwr = false;
+			IOLog("MiniIOMobileFramebuffer: mtkbl lm36273 sleep (BL off)\n");
+		}
+		return;
+	}
+	if (val_q16 != 0xffffffffULL) {
+		uint64_t val = val_q16 > 0x10000ULL ? 0x10000ULL : val_q16;
+		uint32_t bl = (uint32_t) ((val * 1879ULL) / 0x10000ULL);
+		if (val > 0 && bl < 16) {
+			bl = 16;
+		}
+		s_last_bl = bl;
+	}
+	uint32_t bl = s_last_bl;
+	int rc0 = i2c0_wr(0x04u, (uint8_t)(bl & 0x7u));
+	int rc1 = i2c0_wr(0x05u, (uint8_t)(bl >> 3));
+	i2c0_wr(0x08u, bl > 0 ? 0x17u : 0x00u);
+	s_last_pwr = (bl > 0);
+	IOLog("MiniIOMobileFramebuffer: mtkbl lm36273 %u/1879 (rc=%d,%d)\n", bl, rc0, rc1);
+}
+
 IOReturn
 IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments * args,
     IOExternalMethodDispatch * dispatch, OSObject * target, void * reference)
@@ -1827,6 +1886,11 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 	case kFBMethodSwapCancel:
 	case kFBMethodSwapCancelAll:
 	case kFBMethodRequestPowerChange:
+		if (args->scalarInputCount >= 1) {
+			bool on = args->scalarInputCount >= 2 ? (in[1] != 0) : (in[0] != 0);
+			mtk_lm36273_apply(0xffffffffULL, on);
+		}
+		return kIOReturnSuccess;
 	case kFBMethodChangeFrameInfo:
 		return kIOReturnSuccess;
 
@@ -1874,6 +1938,13 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		out[0] = mach_absolute_time();
 		args->scalarOutputCount = 1;
 		return kIOReturnSuccess;
+
+	case 50: {                                      /* set brightness (Q16.16 in[0]: 0..0x10000) -> LM36273 on i2c0 @ 0x11 */
+		if (args->scalarInputCount >= 1) {
+			mtk_lm36273_apply(in[0], in[0] > 0);
+		}
+		return kIOReturnSuccess;
+	}
 
 	default:
 		break;

@@ -72,6 +72,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 +bsd/dev/mtk_nvt.c	standard
 +bsd/dev/mtk_charger.c	standard
 +bsd/dev/mtk_usb.c	standard
++bsd/dev/mtk_audio.c	standard
 +bsd/dev/mtk_keys.c	standard
 +bsd/dev/mtk_mali.c	standard
 +bsd/dev/mtk_connsys.c	standard

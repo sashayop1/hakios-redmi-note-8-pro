@@ -72,6 +72,7 @@ void mtk_pwrap_unlock(void);
 void mtk_battery_init(void);        /* boot-arg mtkbatt=1: the first phone's battery from the PMIC's BATADC, to the system's power source */
 void mtk_charger_init(void);        /* boot-arg mtkchg=1: MT6360 sub-PMIC charger keep-alive over I2C5 */
 void mtk_usb_init(void);            /* boot-arg mtkusb=1: MTU3 USB 2.0 HS CDC-ACM live log stream */
+void mtk_audio_init(void);          /* boot-arg mtkaudio=1: TFA9874 + MT6785 AFE I2S3 speaker audio */
 void mtk_camera_init(void);         /* boot-arg mtkcam=1: the first phone's main camera (S5K JN1), one capture into memory, then all off */
 uint8_t *mtk_connsys_file(const char *name, uint32_t *size);       /* /fw/connsys/NAME, kfree_data's */
 void mtk_wifi_start(uint32_t last);     /* connsys_step 12 and on: the Wi-Fi itself (mtk_wifi.c) */

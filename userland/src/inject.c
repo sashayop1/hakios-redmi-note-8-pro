@@ -1360,6 +1360,55 @@ brightness_fixes(void)
 	method_setImplementation(method, (IMP)wait_for_als_arrival);
 }
 
+static io_connect_t g_fb_bl_conn = IO_OBJECT_NULL;
+static BOOL (*orig_bsi_set_prop)(id, SEL, CFTypeRef, CFStringRef, id);
+
+static BOOL
+hook_bsi_set_prop(id self, SEL _cmd, CFTypeRef property, CFStringRef key, id client)
+{
+	BOOL ok = orig_bsi_set_prop ? orig_bsi_set_prop(self, _cmd, property, key, client) : NO;
+	if (key != NULL && CFGetTypeID(key) == CFStringGetTypeID() &&
+	    CFStringCompare(key, CFSTR("DisplayBrightness"), 0) == kCFCompareEqualTo &&
+	    property != NULL && CFGetTypeID(property) == CFDictionaryGetTypeID()) {
+		CFTypeRef num = CFDictionaryGetValue((CFDictionaryRef)property, CFSTR("Brightness"));
+		float b = 1.0f;
+		if (num != NULL && CFGetTypeID(num) == CFNumberGetTypeID() &&
+		    CFNumberGetValue((CFNumberRef)num, kCFNumberFloatType, &b)) {
+			if (b < 0.0f) b = 0.0f;
+			if (b > 1.0f) b = 1.0f;
+			if (g_fb_bl_conn == IO_OBJECT_NULL) {
+				io_service_t svc = IOServiceGetMatchingService(MACH_PORT_NULL,
+				    IOServiceMatching("MiniIOMobileFramebuffer"));
+				if (svc == IO_OBJECT_NULL)
+					svc = IOServiceGetMatchingService(MACH_PORT_NULL,
+					    IOServiceMatching("IOMobileFramebuffer"));
+				if (svc != IO_OBJECT_NULL) {
+					IOServiceOpen(svc, mach_task_self(), 0, &g_fb_bl_conn);
+					IOObjectRelease(svc);
+				}
+			}
+			if (g_fb_bl_conn != IO_OBJECT_NULL) {
+				uint64_t q16 = (uint64_t)(b * 65536.0f);
+				IOConnectCallScalarMethod(g_fb_bl_conn, 50, &q16, 1, NULL, NULL);
+			}
+		}
+		return YES;
+	}
+	return ok;
+}
+
+static void
+backlight_slider_hook(void)
+{
+	Class cls = objc_getClass("BrightnessSystemInternal");
+	Method m = cls ? class_getInstanceMethod(cls, sel_registerName("setProperty:forKey:client:")) : NULL;
+	if (m != NULL) {
+		orig_bsi_set_prop = (BOOL (*)(id, SEL, CFTypeRef, CFStringRef, id))method_getImplementation(m);
+		method_setImplementation(m, (IMP)hook_bsi_set_prop);
+		say("hakios: hooked -[BrightnessSystemInternal setProperty:forKey:client:]\n");
+	}
+}
+
 /* ---- backboardd: the touch screen and the buttons ---------------------------------------------- */
 
 /* IOKit's HID event system, the part that has no public header on the system (prototypes checked against 20F66) */
@@ -3109,6 +3158,7 @@ hakios_init(void)
 		}
 		opengl_es();
 		window_server_fixes();
+		backlight_slider_hook();
 		/*
 		 * brightness_fixes() is not used for now: with it backboardd no longer took our touch
 		 * screen service for its own ("still waiting for a main screen digitizer"), whether the

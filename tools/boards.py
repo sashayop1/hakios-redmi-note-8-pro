@@ -67,7 +67,7 @@ SOC_SCHEMA = {
                  'psci': (('smc', 'hvc'), True), 'debug_core0': (A, False)},
     'blocks': {key: (A, False) for key in (
         'topckgen', 'infracfg_ao', 'gpio', 'spm', 'toprgu', 'apmixed', 'pwrap', 'keypad', 'scp_sram', 'scp_cfg',
-        'scp_clkctrl', 'ap_dma_btif_tx', 'i2c2', 'btif', 'i2c4', 'i2c5', 'spi2', 'spi5', 'msdc0', 'msdc1', 'mipi_rx', 'mtu3', 'mtu3_ippc', 'usb_phy', 'mfgcfg',
+        'scp_clkctrl', 'ap_dma_btif_tx', 'i2c2', 'btif', 'i2c4', 'i2c5', 'i2c6', 'afe', 'spi2', 'spi5', 'msdc0', 'msdc1', 'mipi_rx', 'mtu3', 'mtu3_ippc', 'usb_phy', 'mfgcfg',
         'mali', 'mmsys', 'disp_mutex0', 'smi_common', 'disp_ovl0', 'conn', 'conn_mcu', 'conn_hif_on',
         'conn_top_misc_off', 'conn_wbg', 'conn_misc_on', 'camsys', 'smi_larb3', 'seninf', 'camsv0', 'camsv1')},
     'cpufreq': {'armpll_big_con1': (X, True), 'big_mhz': (D, True)},
@@ -104,6 +104,7 @@ FEATURE_BLOCKS = {
     'battery-mt6358': ('pwrap',),
     'display-ovl-flip': ('disp_ovl0',),
     'charger-mt6360': ('i2c5',),
+    'audio-tfa9874': ('i2c6', 'afe', 'gpio'),
     'usb-mtu3': ('mtu3', 'mtu3_ippc', 'usb_phy'),
 }
 FEATURE_SECTIONS = {'battery-mt6358': ('battery',), 'connsys-mt6631': ('connsys',), 'display-ovl-flip': ('display',),

@@ -260,9 +260,10 @@ nvt_thread(__unused void *parameter, __unused wait_result_t result)
 			}
 			process_report(buf);
 		}
-		if (tick % (60 * (1000000 / poll_us)) == 0) {
-			printf("nvt: %u reports, %u touches, irq=%s\n",
-			    reports, touches, irq_asserted() ? "high" : "low");
+		if ((tick <= 625u * 8u && (tick % 625u) == 0) ||
+		    (tick % (60 * (1000000 / poll_us)) == 0)) {
+			printf("nvt: %u reports, %u touches, irq=%s raw=%02x\n",
+			    reports, touches, irq_asserted() ? "high" : "low", buf[1]);
 		}
 		delay(poll_us);
 	}
