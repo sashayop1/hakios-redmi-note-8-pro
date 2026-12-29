@@ -1888,7 +1888,9 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 	case kFBMethodRequestPowerChange:
 		if (args->scalarInputCount >= 1) {
 			bool on = args->scalarInputCount >= 2 ? (in[1] != 0) : (in[0] != 0);
-			mtk_lm36273_apply(0xffffffffULL, on);
+			if (on || micros(mach_absolute_time()) >= 45000000ULL) {
+				mtk_lm36273_apply(0xffffffffULL, on);
+			}
 		}
 		return kIOReturnSuccess;
 	case kFBMethodChangeFrameInfo:

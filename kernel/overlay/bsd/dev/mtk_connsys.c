@@ -60,16 +60,21 @@ extern void hakios_host_keep_add(const char *format, ...) __printflike(1, 2);
 extern void delay(int usec);
 
 #define SPM_PHYS                ((vm_offset_t)hakios_board()->blocks.spm)
-#define SPM_TOP1_PWR_CTRL       0x32C
-#define SPM_PWR_STATUS          0x180
-#define SPM_PWR_STATUS_2ND      0x184
+static inline bool
+connsys_is_mt6785(void)
+{
+	return strcmp(hakios_board()->soc, "mt6785") == 0;
+}
+#define SPM_TOP1_PWR_CTRL       (connsys_is_mt6785() ? 0x320u : 0x32Cu)
+#define SPM_PWR_STATUS          (connsys_is_mt6785() ? 0x160u : 0x180u)
+#define SPM_PWR_STATUS_2ND      (connsys_is_mt6785() ? 0x164u : 0x184u)
 #define PWR_STATUS_CONN         (1u << 1)
 #define PWR_STATUS_CONN_TOP2    (1u << 30)
 
 #define MCU_TOP_MISC_OFF_PHYS   ((vm_offset_t)hakios_board()->blocks.conn_top_misc_off)
 #define CONSYS_IP_VER           0x10
 #define CONSYS_CONF_ID          0x1C
-#define CONSYS_IP_VER_ID        0x10020501u
+#define CONSYS_IP_VER_ID        (connsys_is_mt6785() ? 0x10020600u : 0x10020501u)
 
 #define MCU_PHYS                ((vm_offset_t)hakios_board()->blocks.conn_mcu)
 #define CONSYS_HW_ID            0x00
@@ -144,6 +149,23 @@ connsys_pmic_read(uint32_t reg, uint32_t *value)
 static void
 connsys_power_report(void)
 {
+	if (connsys_is_mt6785()) {
+		static const struct { const char *name; uint32_t enable, bit; } ldo59[] = {
+			{ "VCN18", 0x1c2a, 0 },
+			{ "VCN13", 0x1c1a, 0 },
+			{ "VCN33_1 (Wi-Fi)", 0x1be8, 15 },
+			{ "VCN33_2 (Wi-Fi)", 0x1c18, 15 },
+		};
+		connsys_pwrap = ml_io_map(PWRAP_PHYS, 0x1000);
+		for (unsigned i = 0; i < sizeof(ldo59) / sizeof(ldo59[0]); i++) {
+			uint32_t enable = 0xdead;
+			bool read = connsys_pmic_read(ldo59[i].enable, &enable);
+
+			hakios_host_keep_add("connsys: step 2: %s: %s, enable register %#x = %#x", ldo59[i].name,
+			    read ? (((enable >> ldo59[i].bit) & 1) ? "ON" : "off") : "NOT READ", ldo59[i].enable, enable);
+		}
+		return;
+	}
 	static const struct { const char *name; uint32_t enable, analog; } ldo[] = {
 		{ "VCN18", 0x1c58, 0x1e8c },
 		{ "VCN28", 0x1d88, 0x1e14 },
@@ -212,7 +234,7 @@ connsys_xo_wcn_on(void)
 		hakios_host_keep_add("connsys: step 3: XO_WCN: DCXO_CW00/CW01 not read (the wrapper did not answer)");
 		return;
 	}
-	known = (cw00 & ~0x20u) == (0x4e1du & ~0x20u);
+	known = connsys_is_mt6785() || (cw00 & ~0x20u) == (0x4e1du & ~0x20u);
 	if (wanted != 0 && known && (cw00 & 0x20u) == 0) {
 		(void)connsys_pmic_update(0x788, 0x20u, 0x20u);
 		delay_for_interval(2, NSEC_PER_MSEC);
@@ -233,13 +255,25 @@ connsys_xo_wcn_on(void)
 static void
 connsys_supplies_on(void)
 {
-	bool ok = connsys_pmic_write(0x1c5a, 1) &&              /* LDO_VCN18_OP_EN: SW */
-	    connsys_pmic_update(0x1c58, 1, 1) &&                /* LDO_VCN18_CON0: EN */
-	    connsys_pmic_write(0x1d1e, 1) &&                    /* LDO_VCN33_OP_EN: SW */
-	    connsys_pmic_update(0x1e28, 0x300, 0x100) &&        /* VCN33_ANA_CON0: VOSEL 3.3 V */
-	    connsys_pmic_update(0x1d1c, 1, 1) &&                /* LDO_VCN33_CON0_0: EN (Bluetooth's) */
-	    connsys_pmic_update(0x1d2a, 1, 1) &&                /* LDO_VCN33_CON0_1: EN (Wi-Fi's) */
-	    connsys_pmic_update(0x1d88, 1, 1);                  /* LDO_VCN28_CON0: EN */
+	bool ok;
+
+	if (connsys_is_mt6785()) {
+		ok = connsys_pmic_update(0x1c2e, 0x8000u, 0x8000u) && /* LDO_VCN18_SW_OP_EN */
+		    connsys_pmic_update(0x1c2a, 1u, 1u) &&            /* LDO_VCN18_EN */
+		    connsys_pmic_update(0x1c1a, 1u, 1u) &&            /* LDO_VCN13_EN */
+		    connsys_pmic_update(0x1bdc, 0x8000u, 0x8000u) &&  /* LDO_VCN33_1_SW_OP_EN */
+		    connsys_pmic_update(0x1be8, 0x8000u, 0x8000u) &&  /* LDO_VCN33_1_WIFI_EN */
+		    connsys_pmic_update(0x1c0c, 0x8000u, 0x8000u) &&  /* LDO_VCN33_2_SW_OP_EN */
+		    connsys_pmic_update(0x1c18, 0x8000u, 0x8000u);    /* LDO_VCN33_2_WIFI_EN */
+	} else {
+		ok = connsys_pmic_write(0x1c5a, 1) &&              /* LDO_VCN18_OP_EN: SW */
+		    connsys_pmic_update(0x1c58, 1, 1) &&                /* LDO_VCN18_CON0: EN */
+		    connsys_pmic_write(0x1d1e, 1) &&                    /* LDO_VCN33_OP_EN: SW */
+		    connsys_pmic_update(0x1e28, 0x300, 0x100) &&        /* VCN33_ANA_CON0: VOSEL 3.3 V */
+		    connsys_pmic_update(0x1d1c, 1, 1) &&                /* LDO_VCN33_CON0_0: EN (Bluetooth's) */
+		    connsys_pmic_update(0x1d2a, 1, 1) &&                /* LDO_VCN33_CON0_1: EN (Wi-Fi's) */
+		    connsys_pmic_update(0x1d88, 1, 1);                  /* LDO_VCN28_CON0: EN */
+	}
 
 	delay(1000);
 	hakios_host_keep_add("connsys: step 3: VCN18, VCN33 (3.3 V) and VCN28 turned on: %s", ok ? "written" : "THE WRAPPER DID NOT ANSWER");
@@ -278,18 +312,33 @@ connsys_power_on(vm_offset_t spm)
 	uint32_t version = 0;
 
 #define W(base, offset, value) (*(volatile uint32_t *)((base) + (offset)) = (value))
-	W(pinmux, 0x3f0, (rd(pinmux, 0x3f0) & 0xffffff88u) | 0x11u);
-	W(pinmux, 0x3e0, (rd(pinmux, 0x3e0) & 0x8888888fu) | 0x11111110u);
+	if (connsys_is_mt6785()) {
+		vm_offset_t iocfg_rt = ml_io_map(0x11ea0000u, 0x1000);
+		W(pinmux, 0x430, (rd(pinmux, 0x430) & 0x0000ffffu) | 0x11110000u);
+		W(pinmux, 0x440, (rd(pinmux, 0x440) & 0xfff00000u) | 0x00011111u);
+		W(iocfg_rt, 0x000, rd(iocfg_rt, 0x000) & 0xff000007u);
+	} else {
+		W(pinmux, 0x3f0, (rd(pinmux, 0x3f0) & 0xffffff88u) | 0x11u);
+		W(pinmux, 0x3e0, (rd(pinmux, 0x3e0) & 0x8888888fu) | 0x11111110u);
+	}
 	delay(150);
 	W(rgu, 0x18, rd(rgu, 0x18) | (1u << 12) | (0x88u << 24));            /* the CPU's software reset on */
 	W(spm, 0x000, (rd(spm, 0x000) & 0xffffu) | 0x0b160001u);              /* SPM's write key */
 	W(spm, SPM_TOP1_PWR_CTRL, rd(spm, SPM_TOP1_PWR_CTRL) | (1u << 2));    /* on-domain power */
-	if (!connsys_wait(spm, SPM_PWR_STATUS, 1u << 1, "on-domain power")) {
-		return;
-	}
-	W(spm, SPM_TOP1_PWR_CTRL, rd(spm, SPM_TOP1_PWR_CTRL) | (1u << 3));    /* ... its second part */
-	if (!connsys_wait(spm, SPM_PWR_STATUS_2ND, 1u << 1, "on-domain power, second part")) {
-		return;
+	if (connsys_is_mt6785()) {
+		W(spm, SPM_TOP1_PWR_CTRL, rd(spm, SPM_TOP1_PWR_CTRL) | (1u << 3));
+		if (!connsys_wait(spm, SPM_PWR_STATUS, 1u << 1, "on-domain power") ||
+		    !connsys_wait(spm, SPM_PWR_STATUS_2ND, 1u << 1, "on-domain power, second part")) {
+			return;
+		}
+	} else {
+		if (!connsys_wait(spm, SPM_PWR_STATUS, 1u << 1, "on-domain power")) {
+			return;
+		}
+		W(spm, SPM_TOP1_PWR_CTRL, rd(spm, SPM_TOP1_PWR_CTRL) | (1u << 3));    /* ... its second part */
+		if (!connsys_wait(spm, SPM_PWR_STATUS_2ND, 1u << 1, "on-domain power, second part")) {
+			return;
+		}
 	}
 	W(spm, SPM_TOP1_PWR_CTRL, rd(spm, SPM_TOP1_PWR_CTRL) & ~(1u << 4));   /* the bus clock */
 	W(spm, SPM_TOP1_PWR_CTRL, rd(spm, SPM_TOP1_PWR_CTRL) & ~(1u << 1));   /* isolation off */
@@ -299,13 +348,21 @@ connsys_power_on(vm_offset_t spm)
 	 * leaves it out, and without it the off-domain's ack (bit 30) never came (run 305).
 	 */
 	W(spm, SPM_TOP1_PWR_CTRL, rd(spm, SPM_TOP1_PWR_CTRL) | (1u << 0));
-	(void)connsys_wait(spm, SPM_PWR_STATUS, 1u << 30, "off-domain power");
-	(void)connsys_wait(spm, SPM_PWR_STATUS_2ND, 1u << 30, "off-domain power, second part");
+	if (!connsys_is_mt6785()) {
+		(void)connsys_wait(spm, SPM_PWR_STATUS, 1u << 30, "off-domain power");
+		(void)connsys_wait(spm, SPM_PWR_STATUS_2ND, 1u << 30, "off-domain power, second part");
+	}
 	W(rgu, 0x18, (rd(rgu, 0x18) & ~(1u << 9)) | (0x88u << 24));          /* ap_sw_rst_b: let go */
 	/* the bus protections, through their CLR registers as spm_mtcmos_ctrl_conn_bus_prot does */
-	W(infra, 0x2a4, (1u << 14) | (1u << 16));
-	W(infra, 0x2a4, 1u << 13);
-	W(infra, 0x2ac, 1u << 18);
+	if (connsys_is_mt6785()) {
+		W(infra, 0x2a4, 0x4000u);
+		W(infra, 0x2ac, 0x400u);
+		W(infra, 0x2a4, 0x42000u);
+	} else {
+		W(infra, 0x2a4, (1u << 14) | (1u << 16));
+		W(infra, 0x2a4, 1u << 13);
+		W(infra, 0x2ac, 1u << 18);
+	}
 	delay(10);
 	/* (run 307 wrote these two, unexplained, and Android's power-up -- spm_mtcmos_ctrl_conn_pwr/_bus_prot of
 	 * clk-mt6768-pg.c -- has neither: boot-arg connsys_spmx=0 leaves them out) */
@@ -331,7 +388,7 @@ connsys_power_on(vm_offset_t spm)
 	{
 		uint32_t both = rd(spm, SPM_PWR_STATUS) & rd(spm, SPM_PWR_STATUS_2ND);
 
-		if (!(both & (1u << 1)) || !(both & ((1u << 30) | (1u << 31)))) {
+		if (!(both & (1u << 1)) || (!connsys_is_mt6785() && !(both & ((1u << 30) | (1u << 31))))) {
 			/* (a read of a block that is not powered can hang the bus, and the phone with it) */
 			hakios_host_keep_add("connsys: step 4 [%u ms]: the off-domain is not powered (%#x): its registers are not read", connsys_ms(), both);
 			return;
@@ -380,7 +437,10 @@ connsys_file(const char *name, uint32_t *size)
 
 	snprintf(path, sizeof(path), "/fw/connsys/%s", name);
 	if (vnode_lookup(path, 0, &vnode, context) != 0) {
-		return NULL;
+		snprintf(path, sizeof(path), "/hakios/fw/connsys/%s", name);
+		if (vnode_lookup(path, 0, &vnode, context) != 0) {
+			return NULL;
+		}
 	}
 	VATTR_INIT(&attributes);
 	VATTR_WANTED(&attributes, va_data_size);
@@ -1223,7 +1283,9 @@ extern bool HakiosBluetoothNode(void);        /* iokit/Kernel/HakiosBluetooth.cp
 static void
 connsys_sw_init(void)
 {
-	static const uint8_t chip_id[] = { 0x01, 0x02, 0x05, 0x00, 0x11, 0x68, 0x67, 0x00, 0x00 };
+	static const uint8_t chip_id_6768[] = { 0x01, 0x02, 0x05, 0x00, 0x11, 0x68, 0x67, 0x00, 0x00 };
+	static const uint8_t chip_id_6785[] = { 0x01, 0x02, 0x05, 0x00, 0x11, 0x85, 0x67, 0x00, 0x00 };
+	const uint8_t *chip_id = connsys_is_mt6785() ? chip_id_6785 : chip_id_6768;
 	static const uint8_t a_die[] = { 0x01, 0x02, 0x01, 0x00, 0x12 };
 	static const uint8_t a_die_said[] = { 0x02, 0x02, 0x05, 0x00, 0x00 };
 	static const uint8_t lte_coex[] = { 0x01, 0x10, 0x02, 0x00, 0x15, 0x01 };
@@ -1240,7 +1302,7 @@ connsys_sw_init(void)
 	static const uint8_t wmt_done[] = { 0x02, 0x02, 0x01, 0x00, 0x00 };
 	static const uint8_t coex_done[] = { 0x02, 0x10, 0x01, 0x00, 0x00 };
 	static const uint8_t utc_said[] = { 0x02, 0xf0, 0x02, 0x00, 0x02, 0x00 };
-	static const struct {
+	const struct {
 		const char *what;
 		const uint8_t *command, *expected;
 		uint8_t length, expected_length;
@@ -1248,7 +1310,7 @@ connsys_sw_init(void)
 		unsigned wait_ms;
 	} script[] = {
 #define S(what, c, e, must, wait) { what, c, e, sizeof(c), sizeof(e), must, wait }
-		S("set chip ID 0x6768", chip_id, wmt_done, false, 0),
+		{ connsys_is_mt6785() ? "set chip ID 0x6785" : "set chip ID 0x6768", chip_id, wmt_done, sizeof(chip_id_6768), sizeof(wmt_done), false, 0 },
 		S("A-die", a_die, a_die_said, true, 0),
 		S("LTE coex (table 3)", lte_coex, coex_done, false, 0),
 		S("BT TSSI from Wi-Fi", tssi, wmt_done, false, 0),
@@ -2200,8 +2262,13 @@ connsys_firmware_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 	}
 	__asm__ volatile ("dsb sy" ::: "memory");
-	*(volatile uint32_t *)(infra + 0x380) = (rd(infra, 0x380) & 0xfffff000u) | ((CONNSYS_EMI_PHYS >> 24) & 0xfffu);
-	*(volatile uint32_t *)(infra + 0x388) = (rd(infra, 0x388) & 0xf000ffffu) | (((0x10003000u >> 24) & 0xfffu) << 16);
+	if (connsys_is_mt6785()) {
+		*(volatile uint32_t *)(infra + 0x380) = (rd(infra, 0x380) & 0xfff00000u) | ((CONNSYS_EMI_PHYS >> 16) & 0x000fffffu);
+		*(volatile uint32_t *)(infra + 0x388) = (rd(infra, 0x388) & 0xfff00000u) | 0x1000u;
+	} else {
+		*(volatile uint32_t *)(infra + 0x380) = (rd(infra, 0x380) & 0xfffff000u) | ((CONNSYS_EMI_PHYS >> 24) & 0xfffu);
+		*(volatile uint32_t *)(infra + 0x388) = (rd(infra, 0x388) & 0xf000ffffu) | (((0x10003000u >> 24) & 0xfffu) << 16);
+	}
 	/*
 	 * The radio PLL's setting Android makes just before it lets CONNSYS's CPU go: consys_afe_reg_setting of
 	 * platform/mt6768.c (CONSYS_AFE_REG_SETTING 1 in mt6768.h, "update WPLL setting for WPLL issue@LT"),

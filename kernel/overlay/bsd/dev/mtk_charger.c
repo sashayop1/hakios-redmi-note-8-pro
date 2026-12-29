@@ -219,9 +219,15 @@ mtk_charger_init(void)
 	if (!(c2 & 0x01u)) {
 		i2c5_write_reg(MT6360_SLAVE_ADDR, MT6360_REG_CHG_CTRL2, (uint8_t)(c2 | 0x01u));
 	}
-
-	printf("mtkchg: MT6360 id=%#x ctrl2=%#x ctrl3=%#x ctrl13=%#x stat=%#x (WDT off, CHG_EN on)\n",
-	    dev_id, c2, c3, c13, st);
+	/* Release D+/D- from MT6360 BC1.2 charger detection (DEVICE_TYPE 0x22 bit 7 = USBCHGEN) so MTU3 sees USB host */
+	{
+		uint8_t dt = 0;
+		if (i2c5_read_reg(MT6360_SLAVE_ADDR, 0x22u, &dt) == 0 && (dt & 0x80u)) {
+			i2c5_write_reg(MT6360_SLAVE_ADDR, 0x22u, (uint8_t)(dt & ~0x80u));
+		}
+		printf("mtkchg: MT6360 id=%#x ctrl2=%#x ctrl3=%#x ctrl13=%#x stat=%#x dt22=%#x (WDT off, CHG_EN on, USBCHGEN off)\n",
+		    dev_id, c2, c3, c13, st, dt);
+	}
 
 	if (kernel_thread_start(mtk_charger_thread, NULL, &th) == KERN_SUCCESS) {
 		thread_deallocate(th);

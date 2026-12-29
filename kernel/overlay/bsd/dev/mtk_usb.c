@@ -372,13 +372,13 @@ stream_ramoops_chunk(void)
 static void
 mtk_usb_thread(void *arg __unused, wait_result_t wr __unused)
 {
-	/* Match Android phy_init_soc() + phy_recover(): bit29 of phy+4, keep 0x368[25]=1, force VBUSVALID|BVALID|AVALID|IDDIG (0x2e2e), 0x320[18]=1 & [9:8]=0, 0x318[23,20]=0 & [7:4]=0xf */
+	/* Match Android phy_recover() on MT6785: clear FORCE_SUSPENDM (bit 25) and set RG_SUSPENDM (bit 3) */
 	if (g_phy) {
 		g_phy[0x004 / 4] |= 0x20000000u;
-		g_phy[0x368 / 4] &= 0x02000000u;
-		g_phy[0x36c / 4] = 0x2e2eu;
-		g_phy[0x320 / 4] &= ~0x70300u; /* clear RG_USB20_BC11_SW_EN (bit 18) so D+/D- connects to UTMI */
-		g_phy[0x318 / 4] = (g_phy[0x318 / 4] & ~((1u << 23) | (1u << 20))) | 0xf0u;
+		g_phy[0x368 / 4] = (g_phy[0x368 / 4] & ~0x06be3cf4u) | 0x00000008u;
+		g_phy[0x36c / 4] = (g_phy[0x36c / 4] & ~0x00010000u) | 0x1d15u;
+		g_phy[0x320 / 4] &= ~0x70300u;
+		g_phy[0x318 / 4] &= ~(1u << 23);
 		__asm__ volatile("dsb sy" ::: "memory");
 	}
 	/* Power up MTU3 IPPC and do SSUSB IP SW reset (as in Android ssusb_ip_sw_reset) */
@@ -395,7 +395,7 @@ mtk_usb_thread(void *arg __unused, wait_result_t wr __unused)
 	ippc_wr(IPPC_PW_CTRL1, ippc_rd(IPPC_PW_CTRL1) & ~1u);
 	ippc_wr(IPPC_PW_CTRL2, ippc_rd(IPPC_PW_CTRL2) & ~1u);
 	ippc_wr(IPPC_U3_CTRL_0P, ippc_rd(IPPC_U3_CTRL_0P) | IPPC_PORT_DIS | IPPC_PORT_PDN);
-	ippc_wr(IPPC_U2_CTRL_0P, ippc_rd(IPPC_U2_CTRL_0P) & ~(IPPC_PORT_DIS | IPPC_PORT_PDN | IPPC_PORT_HOST_SEL));
+	ippc_wr(IPPC_U2_CTRL_0P, 0x00u); /* Pure device mode: clear DIS, PDN, HOST_SEL, OTG_SEL */
 	u3d_wr(U3D_EPISR, u3d_rd(U3D_EPISR));
 	u3d_wr(0x0008u, 0x37u); /* LV1IESR */
 	u3d_wr(0x1610u, (u3d_rd(0x1610u) & ~0x3u) | 0x300u);
@@ -407,8 +407,6 @@ mtk_usb_thread(void *arg __unused, wait_result_t wr __unused)
 	u3d_wr(U3D_DEVICE_CONF, (u3d_rd(U3D_DEVICE_CONF) & ~(DEV_ADDR_MASK | 0x7u)) | 3u); /* DEV_SPEED = HS (3) */
 	u3d_wr(U3D_EP0CSR, 64u);
 	u3d_wr(U3D_COMMON_USB_INTR_EN, INTR_RESET | INTR_SUSPEND | INTR_RESUME);
-	u3d_wr(0x0c84u, u3d_rd(0x0c84u) | 0x3u); /* U3D_MISC_CTRL: VBUS_FRC_EN | VBUS_ON */
-	u3d_wr(0x2414u, u3d_rd(0x2414u) | 0x400u); /* U3D_USB2_TEST_MODE: FORCE_IDDIG/UTMI */
 	u3d_wr(U3D_DEVICE_CONTROL, u3d_rd(U3D_DEVICE_CONTROL) | 1u); /* SESSION */
 	u3d_wr(U3D_POWER_MANAGEMENT, (u3d_rd(U3D_POWER_MANAGEMENT) & ~0xffu) | PM_HS_ENABLE | PM_SOFT_CONN | PM_SUSPENDM_EN);
 

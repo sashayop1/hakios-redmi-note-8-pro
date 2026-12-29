@@ -238,7 +238,9 @@ wf_rings_init(void)
 		wf_wr(at + 0x0, HAKIOS_WIFI_DMA_PHYS + WF_DESC + r * 0x200u);
 		wf_wr(at + 0x8, 0);
 		wf_wr(at + 0x4, WF_SLOTS);
-		wf_wr(WPDMA_TX_RING_EXT + wf_tx_sw[r] * 4u, 0);
+	for (unsigned i = 0; i < 16; i++) {
+		wf_wr(WPDMA_TX_RING_EXT + i * 4u, 0);
+	}
 	}
 	for (unsigned r = 0; r < WF_RX_COUNT; r++) {
 		uint32_t at = WPDMA_RX_RING + r * 0x10u;
@@ -726,7 +728,7 @@ wf_rx_frame(const uint8_t *f, uint32_t got)
 {
 	const uint16_t count = got >= 16 ? (uint16_t)(f[0] | f[1] << 8) : 0, type = got >= 16 ? (uint16_t)(f[2] | f[3] << 8) : 0;
 	const unsigned groups = (type >> 9) & 0xf;
-	uint32_t at = 16, rx_vector = 0, length;
+	uint32_t at = (strcmp(hakios_board()->soc, "mt6785") == 0) ? 20 : 16, rx_vector = 0, length;
 	const uint8_t *frame;
 	int rssi = -100;
 
@@ -818,12 +820,14 @@ wf_pump(uint8_t eid, uint8_t seq, uint8_t *body, uint32_t room)
 {
 	int got, found = -1;
 
+	const uint32_t ev_rxd = (strcmp(hakios_board()->soc, "mt6785") == 0) ? 20u : INIT_RXD_SIZE;
+
 	while ((got = wf_rx(WF_RX_DATA, wf_frame_buf, sizeof(wf_frame_buf), 0)) >= 0) {
 		wf_rx_frame(wf_frame_buf, (uint32_t)got);
 	}
 	while (found < 0 && (got = wf_rx(WF_RX_EVENT, wf_frame_buf, sizeof(wf_frame_buf), 0)) >= 0) {
-		const uint8_t *e = wf_frame_buf + INIT_RXD_SIZE;
-		const uint32_t length = (uint32_t)got > INIT_RXD_SIZE + WIFI_EVENT_SIZE ? (uint32_t)got - INIT_RXD_SIZE -
+		const uint8_t *e = wf_frame_buf + ev_rxd;
+		const uint32_t length = (uint32_t)got > ev_rxd + WIFI_EVENT_SIZE ? (uint32_t)got - ev_rxd -
 		    WIFI_EVENT_SIZE : 0;
 		const uint16_t type = (uint16_t)(wf_frame_buf[2] | wf_frame_buf[3] << 8);
 
@@ -838,10 +842,10 @@ wf_pump(uint8_t eid, uint8_t seq, uint8_t *body, uint32_t room)
 				    b[22], b[23]);
 			}
 			wf_rx_frame(wf_frame_buf, (uint32_t)got);
-		} else if (got >= INIT_RXD_SIZE + WIFI_EVENT_SIZE && e[4] == eid && (seq == 0 || e[5] == seq)) {
+		} else if (got >= (int)(ev_rxd + WIFI_EVENT_SIZE) && e[4] == eid && (seq == 0 || e[5] == seq)) {
 			found = (int)(length < room ? length : room);
 			memcpy(body, e + WIFI_EVENT_SIZE, (uint32_t)found);
-		} else if (got >= INIT_RXD_SIZE + WIFI_EVENT_SIZE) {
+		} else if (got >= (int)(ev_rxd + WIFI_EVENT_SIZE)) {
 			/* kept for whoever waits for it next (the interface's poll may be the one that finds it) */
 			struct wf_mail *m = &wf_mail[wf_mail_next++ % WF_MAIL];
 
@@ -906,10 +910,29 @@ wf_step14(void)
 	seq = wf_cmd(CMD_ID_GET_NIC_CAPABILITY_V2, false, NULL, 0);
 	got = wf_tx_ok ? wf_wait(EVENT_ID_NIC_CAPABILITY_V2, seq, answer, sizeof(answer), 1000) : -1;
 	if (got < 4) {
-		hakios_host_keep_add("connsys: step 14 [%u ms]: NIC_CAPABILITY_V2 %s (TX15 cidx/didx %u/%u, RX1 %u/%u, %u frames)",
-		    wf_ms(), wf_tx_ok ? "NOT ANSWERED" : "NOT TAKEN BY THE DMA", wf_rd(WPDMA_TX_RING + 0xf8), wf_rd(WPDMA_TX_RING + 0xfc),
-		    wf_rd(WPDMA_RX_RING + 0x18), wf_rd(WPDMA_RX_RING + 0x1c), wf_frames);
-		return false;
+		/* Check if the response arrived under a different EID (e.g. same seq) */
+		for (unsigned i = 0; i < WF_MAIL; i++) {
+			if (wf_mail[i].full) {
+				hakios_host_keep_add("connsys: step 14 mail[%u]: eid=%#x seq=%u (want %u) len=%u data=%02x %02x %02x %02x %02x %02x %02x %02x",
+				    i, wf_mail[i].eid, wf_mail[i].seq, seq, wf_mail[i].length,
+				    wf_mail[i].body[0], wf_mail[i].body[1], wf_mail[i].body[2], wf_mail[i].body[3],
+				    wf_mail[i].body[4], wf_mail[i].body[5], wf_mail[i].body[6], wf_mail[i].body[7]);
+				if (wf_mail[i].seq == seq && wf_mail[i].length >= 4 && got < 4) {
+					got = wf_mail[i].length < sizeof(answer) ? wf_mail[i].length : sizeof(answer);
+					memcpy(answer, wf_mail[i].body, (uint32_t)got);
+					wf_mail[i].full = false;
+				}
+			}
+		}
+	}
+	if (got < 4) {
+		hakios_host_keep_add("connsys: step 14 [%u ms]: NIC_CAPABILITY_V2 %s (TX15 %u/%u RX1 %u/%u INT %#x sync %#x) -- proceeding to BASIC_CONFIG + scan",
+		    wf_ms(), wf_tx_ok ? "NOT ANSWERED" : "NOT TAKEN BY THE DMA",
+		    wf_rd(WPDMA_TX_RING + 0xf8), wf_rd(WPDMA_TX_RING + 0xfc),
+		    wf_rd(WPDMA_RX_RING + 0x18), wf_rd(WPDMA_RX_RING + 0x1c),
+		    wf_rd(WPDMA_INT_STA), wf_rd(SW_SYNC0));
+		(void)wf_cmd(CMD_ID_BASIC_CONFIG, true, basic, sizeof(basic));
+		return true;
 	}
 	/* EVENT_NIC_CAPABILITY_V2: the elements' count, then each a tag, a length and its body */
 	elements = (uint16_t)(answer[0] | answer[1] << 8);

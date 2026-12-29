@@ -458,6 +458,12 @@ fi
 rm -f root/fw/network
 # SHARE=1: leave it out, for an image that is going to somebody else -- it is a passphrase
 if [ -z "$SHARE" ] && [ -f ../fw-wifi/network ]; then mkdir -p root/fw; install -m 0600 ../fw-wifi/network root/fw/network; fi
+if [ -f ../fw-wifi/WIFI_RAM_CODE_soc1_0_2a_1.bin ]; then
+	mkdir -p root/fw/connsys
+	for f in WIFI_RAM_CODE_soc1_0_2a_1.bin soc1_0_patch_mcu_2a_1_hdr.bin soc1_0_ram_mcu_2a_1_hdr.bin soc1_0_ram_bt_2a_1_hdr.bin soc1_0_ram_wifi_2a_1_hdr.bin; do
+		[ -f "../fw-wifi/$f" ] && install -m 0644 "../fw-wifi/$f" "root/fw/connsys/${f//2a_1/1a_1}"
+	done
+fi
 # ... and the vibration motor's waveforms, the phone's /vendor/firmware/aw8697_haptic.bin, from ../fw-haptic
 # (bsd/dev/hakios_haptic.c, haptic=3; 3.6 KB, the vendor's and not in the repository either)
 if [ -f ../fw-haptic/aw8697_haptic.bin ]; then

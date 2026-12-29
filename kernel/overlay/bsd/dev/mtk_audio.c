@@ -27,9 +27,14 @@ extern kern_return_t thread_terminate(thread_t thread);
 #define I2C_CONTROL             0x10
 #define I2C_TRANSFER_LEN        0x14
 #define I2C_TRANSAC_LEN         0x18
+#define I2C_DELAY_LEN           0x1c
+#define I2C_TIMING              0x20
 #define I2C_START               0x24
 #define I2C_FIFO_ADDR_CLR       0x38
-#define I2C_TRANSFER_LEN_AUX    0x6c
+#define I2C_IO_CONFIG           0x3c
+#define I2C_HS                  0x44
+#define I2C_CLOCK_DIV           0x48
+#define I2C_TRANSFER_LEN_AUX    0x5c
 
 #define TFA_ADDR                0x34u
 #define GPIO_DIR0_SET           0x004u
@@ -72,14 +77,14 @@ wr32(vm_offset_t base, uint32_t off, uint32_t val)
 static int
 tfa_read16(uint8_t reg, uint16_t *out)
 {
-	/* Repeated-START WRRD: write 1-byte reg, then read 2-byte big-endian value */
+	/* 2-step read matching mtk_charger.c on i2c5 */
 	wr32(i2c6, I2C_FIFO_ADDR_CLR, 1);
 	wr32(i2c6, I2C_INTR_STAT, 0xffffu);
-	wr32(i2c6, I2C_CONTROL, 0x38u); /* DIR_CHANGE | ACKERR_DET | CLK_EXT (Repeated START) */
+	wr32(i2c6, I2C_CONTROL, 0x28u); /* ACKERR_DET | CLK_EXT */
 	wr32(i2c6, I2C_SLAVE_ADDR, TFA_ADDR << 1);
 	wr32(i2c6, I2C_TRANSFER_LEN, 1);
-	wr32(i2c6, I2C_TRANSFER_LEN_AUX, 2);
-	wr32(i2c6, I2C_TRANSAC_LEN, 2);
+	wr32(i2c6, I2C_TRANSFER_LEN_AUX, 0);
+	wr32(i2c6, I2C_TRANSAC_LEN, 1);
 	wr32(i2c6, I2C_DATA_PORT, reg);
 	__builtin_arm_dsb(0xf);
 	wr32(i2c6, I2C_START, 1);
@@ -90,6 +95,29 @@ tfa_read16(uint8_t reg, uint16_t *out)
 			if ((st & 0x7u) != 1u) {
 				return -1;
 			}
+			goto read_step;
+		}
+		delay(5);
+	}
+	return -2;
+
+read_step:
+	wr32(i2c6, I2C_FIFO_ADDR_CLR, 1);
+	wr32(i2c6, I2C_INTR_STAT, 0xffffu);
+	wr32(i2c6, I2C_CONTROL, 0x28u);
+	wr32(i2c6, I2C_SLAVE_ADDR, (TFA_ADDR << 1) | 1u);
+	wr32(i2c6, I2C_TRANSFER_LEN, 2);
+	wr32(i2c6, I2C_TRANSFER_LEN_AUX, 0);
+	wr32(i2c6, I2C_TRANSAC_LEN, 1);
+	__builtin_arm_dsb(0xf);
+	wr32(i2c6, I2C_START, 1);
+	for (int i = 0; i < 4000; i++) {
+		uint32_t st = rd32(i2c6, I2C_INTR_STAT);
+		if (st & 0x7u) {
+			wr32(i2c6, I2C_INTR_STAT, st);
+			if ((st & 0x7u) != 1u) {
+				return -3;
+			}
 			uint8_t hi = (uint8_t)(rd32(i2c6, I2C_DATA_PORT) & 0xffu);
 			uint8_t lo = (uint8_t)(rd32(i2c6, I2C_DATA_PORT) & 0xffu);
 			*out = ((uint16_t)hi << 8) | lo;
@@ -97,7 +125,7 @@ tfa_read16(uint8_t reg, uint16_t *out)
 		}
 		delay(5);
 	}
-	return -2;
+	return -4;
 }
 
 static int
@@ -153,9 +181,10 @@ mtk_audio_thread(__unused void *parameter, __unused wait_result_t result)
 	uint16_t rev = 0, sys = 0, sts = 0;
 	vm_offset_t kva = 0;
 
-	/* Un-gate infra_audio (CG0 bit 25), infra_audio_26m_bclk (CG2 bit 4), and topckgen audio clocks */
+	/* Un-gate infra_audio (CG0 bit 25), infra_audio_26m_bclk (CG2 bit 4), infra_i2c6 (CG1 bit 17), and topckgen audio clocks */
 	if (infracfg) {
 		wr32(infracfg, 0x84u, 1u << 25);
+		wr32(infracfg, 0x8cu, 1u << 17); /* CLK_INFRA_I2C6 */
 		wr32(infracfg, 0xa8u, 1u << 4);
 	}
 	if (topckgen) {
@@ -191,17 +220,26 @@ mtk_audio_thread(__unused void *parameter, __unused wait_result_t result)
 		printf("mtkaudio: spm160=0x%08x pwr_con=0x%08x\n", rd32(spm, 0x160u), rd32(spm, 0x31cu));
 	}
 
-	/* Configure i2c6 timing, open-drain, and clock-div=5 per begonia DT, release TFA9874 reset (GPIO24=0) */
-	printf("mtkaudio: i2c6 timing=0x%x io=0x%x div=0x%x\n",
-	    rd32(i2c6, 0x1cu), rd32(i2c6, 0x2cu), rd32(i2c6, 0x48u));
-	if (rd32(i2c6, 0x1cu) == 0) {
-		wr32(i2c6, 0x1cu, 0x0120u); /* sample_cnt_div=1 ([10:8]), step_cnt_div=32 ([5:0]) */
+	/* Mirror working i2c5 config registers (0x1c..0x50) onto i2c6 */
+	vm_offset_t i2c5 = ml_io_map((vm_offset_t)hakios_board()->blocks.i2c5, 0x1000);
+	if (i2c5) {
+		printf("mtkaudio: i2c5 1c=%x 20=%x 28=%x 2c=%x 30=%x 34=%x 3c=%x 44=%x 48=%x 4c=%x 50=%x\n",
+		    rd32(i2c5, 0x1cu), rd32(i2c5, 0x20u), rd32(i2c5, 0x28u), rd32(i2c5, 0x2cu),
+		    rd32(i2c5, 0x30u), rd32(i2c5, 0x34u), rd32(i2c5, 0x3cu), rd32(i2c5, 0x44u),
+		    rd32(i2c5, 0x48u), rd32(i2c5, 0x4cu), rd32(i2c5, 0x50u));
+		wr32(i2c6, 0x1cu, rd32(i2c5, 0x1cu));
+		wr32(i2c6, 0x20u, rd32(i2c5, 0x20u));
+		wr32(i2c6, 0x28u, rd32(i2c5, 0x28u));
+		wr32(i2c6, 0x2cu, rd32(i2c5, 0x2cu));
+		wr32(i2c6, 0x34u, rd32(i2c5, 0x34u));
+		wr32(i2c6, 0x3cu, 0x3u);
+		wr32(i2c6, 0x44u, rd32(i2c5, 0x44u));
+		wr32(i2c6, 0x48u, 0x0505u);
+		wr32(i2c6, 0x4cu, rd32(i2c5, 0x4cu));
+		wr32(i2c6, 0x50u, rd32(i2c5, 0x50u));
 	}
-	wr32(i2c6, 0x2cu, 0x3u);
-	wr32(i2c6, 0x48u, 0x0505u);
-	wr32(i2c6, 0x30u, 0x0u);
-	printf("mtkaudio: i2c6 after timing=0x%x io=0x%x div=0x%x gpiom5=0x%x\n",
-	    rd32(i2c6, 0x1cu), rd32(i2c6, 0x2cu), rd32(i2c6, 0x48u), rd32(gpio, 0x350u));
+	printf("mtkaudio: i2c6 post timing=0x%x io=0x%x div=0x%x gpiom5=0x%x\n",
+	    rd32(i2c6, I2C_TIMING), rd32(i2c6, I2C_IO_CONFIG), rd32(i2c6, I2C_CLOCK_DIV), rd32(gpio, 0x350u));
 	wr32(gpio, GPIO_MODE3, rd32(gpio, GPIO_MODE3) & ~0xfu);
 	wr32(gpio, GPIO_DIR0_SET, 1u << 24);
 	wr32(gpio, GPIO_DOUT0_CLR, 1u << 24);
@@ -209,19 +247,50 @@ mtk_audio_thread(__unused void *parameter, __unused wait_result_t result)
 
 	int rc_rev = tfa_read16(0x03u, &rev);
 	int rc_sys = tfa_read16(0x00u, &sys);
-	printf("mtkaudio: tfa9874 rev=0x%04x (rc=%d) sys=0x%04x (rc=%d)\n",
-	    rev, rc_rev, sys, rc_sys);
+	printf("mtkaudio: tfa9874(gpio24=0) rev=0x%04x (rc=%d) sys=0x%04x (rc=%d) fifo=0x%x\n",
+	    rev, rc_rev, sys, rc_sys, rd32(i2c6, 0x30u));
+	if (rev == 0x0000u || rev == 0xffffu) {
+		wr32(gpio, 0x104u, 1u << 24); /* GPIO_DOUT0_SET -> test gpio24=1 */
+		delay(10000);
+		rc_rev = tfa_read16(0x03u, &rev);
+		rc_sys = tfa_read16(0x00u, &sys);
+		printf("mtkaudio: tfa9874(gpio24=1) rev=0x%04x (rc=%d) sys=0x%04x (rc=%d) fifo=0x%x\n",
+		    rev, rc_rev, sys, rc_sys, rd32(i2c6, 0x30u));
+	}
 
-	if (rc_rev == 0) {
-		tfa_write16(0x00u, 0x0002u); /* I2CR soft reset */
+	if (rc_rev == 0 && (rev & 0x00ffu) == 0x74u) {
+		static const struct { uint8_t reg; uint16_t val; } tfa_init[] = {
+			{ 0x00u, 0x0002u }, /* I2CR soft reset */
+			{ 0x02u, 0x07c0u },
+			{ 0x20u, 0xf000u },
+			{ 0x21u, 0x0171u },
+			{ 0x22u, 0x0004u },
+			{ 0x23u, 0x0018u },
+			{ 0x26u, 0x0001u },
+			{ 0x27u, 0x0002u },
+			{ 0x51u, 0x0020u },
+			{ 0x52u, 0x0040u },
+			{ 0x56u, 0x0200u },
+			{ 0x58u, 0x0010u },
+			{ 0x61u, 0x03c4u },
+			{ 0x64u, 0x4000u },
+			{ 0x68u, 0x0050u },
+			{ 0x6fu, 0x01a1u },
+			{ 0x70u, 0x00d0u },
+			{ 0x74u, 0x0260u },
+			{ 0x75u, 0x1e80u },
+			{ 0x76u, 0x1bf8u },
+		};
+		tfa_write16(0x00u, 0x0002u);
 		delay(2000);
-		tfa_write16(0x04u, 0x880bu); /* I2S 48kHz 16-bit */
-		tfa_write16(0x05u, 0x0093u); /* SPKE | DCIE */
+		for (unsigned i = 1; i < sizeof(tfa_init) / sizeof(tfa_init[0]); i++) {
+			tfa_write16(tfa_init[i].reg, tfa_init[i].val);
+		}
 		tfa_write16(0x00u, 0x0338u); /* AMPE | DCA | SBSL | MANSCONF | MANAOOSC */
 		delay(5000);
 		tfa_read16(0x00u, &sys);
-		tfa_read16(0x01u, &sts);
-		printf("mtkaudio: tfa9874 init sys=0x%04x sts=0x%04x\n", sys, sts);
+		tfa_read16(0x10u, &sts);
+		printf("mtkaudio: tfa9874 init sys=0x%04x sts10=0x%04x\n", sys, sts);
 	}
 
 	if (kmem_alloc(kernel_map, &kva, DMA_BYTES, KMA_ZERO, VM_KERN_MEMORY_IOKIT) == KERN_SUCCESS) {
@@ -238,11 +307,22 @@ mtk_audio_thread(__unused void *parameter, __unused wait_result_t result)
 		wr32(afe, AFE_DL1_CON0, 0x0a003000u);
 		wr32(afe, AFE_CONN32, rd32(afe, AFE_CONN32) | (1u << 5));
 		wr32(afe, AFE_CONN33, rd32(afe, AFE_CONN33) | (1u << 6));
+		/* Generate a short 500 Hz (96 frames/cycle) soft test beep for 250 ms, then zero */
+		for (uint32_t i = 0; i < DMA_FRAMES; i++) {
+			uint32_t ph = i % 96u;
+			int16_t s = (ph < 48u) ? 4000 : -4000;
+			dma_buf[i * 2u] = s;
+			dma_buf[i * 2u + 1u] = s;
+		}
+		__builtin_arm_dsb(0xf);
+
 		wr32(afe, AFE_I2S_CON3, 0x0a09u);
 		wr32(afe, AFE_DAC_CON0, rd32(afe, AFE_DAC_CON0) | 0x11u); /* AFE_ON (bit 0) | DL1_ON (bit 4) */
 		uint32_t cur0 = rd32(afe, AFE_DL1_CUR);
-		delay(20000);
+		delay(250000);
 		uint32_t cur1 = rd32(afe, AFE_DL1_CUR);
+		bzero(dma_buf, DMA_BYTES);
+		__builtin_arm_dsb(0xf);
 		printf("mtkaudio: afe top0=0x%08x->0x%08x pa=0x%llx i2s3=0x%08x cur=0x%08x->0x%08x\n",
 		    top0, rd32(afe, AFE_TOP_CON0), (unsigned long long)dma_pa, rd32(afe, AFE_I2S_CON3), cur0, cur1);
 		hakios_audio_set_sink("mt6785-tfa9874", mtk_audio_sink);
