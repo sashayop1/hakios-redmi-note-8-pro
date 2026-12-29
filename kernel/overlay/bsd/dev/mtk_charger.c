@@ -19,7 +19,7 @@
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern void delay(int usec);
 
-/* MediaTek mt-i2c registers (v2) */
+/* MediaTek mt-i2c registers (MT6785 i2c5: SLAVE_ADDR is at 0x04) */
 #define I2C_DATA_PORT           0x00
 #define I2C_SLAVE_ADDR          0x04
 #define I2C_INTR_MASK           0x08
@@ -69,13 +69,14 @@ i2c5_read_reg(uint8_t slave, uint8_t reg, uint8_t *val)
 	uint32_t st;
 	int i;
 
+	/* Step 1: write 1-byte register index */
 	i2c_wr(I2C_FIFO_ADDR_CLR, 1);
 	i2c_wr(I2C_INTR_STAT, 0xffffu);
-	i2c_wr(I2C_CONTROL, I2C_CTL_ACKERR_DET | I2C_CTL_CLK_EXT | I2C_CTL_DIR_CHANGE | I2C_CTL_RS);
+	i2c_wr(I2C_CONTROL, I2C_CTL_ACKERR_DET | I2C_CTL_CLK_EXT);
 	i2c_wr(I2C_SLAVE_ADDR, (uint32_t)(slave << 1));
 	i2c_wr(I2C_TRANSFER_LEN, 1);
-	i2c_wr(I2C_TRANSFER_LEN_AUX, 1);
-	i2c_wr(I2C_TRANSAC_LEN, 2);
+	i2c_wr(I2C_TRANSFER_LEN_AUX, 0);
+	i2c_wr(I2C_TRANSAC_LEN, 1);
 	i2c_wr(I2C_DATA_PORT, reg);
 	i2c_wr(I2C_START, 1);
 
@@ -89,6 +90,28 @@ i2c5_read_reg(uint8_t slave, uint8_t reg, uint8_t *val)
 	i2c_wr(I2C_INTR_STAT, st);
 	if (!(st & I2C_INTR_COMP) || (st & (I2C_INTR_ACKERR | I2C_INTR_HS_NACKERR))) {
 		return -1;
+	}
+
+	/* Step 2: read 1 byte */
+	i2c_wr(I2C_FIFO_ADDR_CLR, 1);
+	i2c_wr(I2C_INTR_STAT, 0xffffu);
+	i2c_wr(I2C_CONTROL, I2C_CTL_ACKERR_DET | I2C_CTL_CLK_EXT);
+	i2c_wr(I2C_SLAVE_ADDR, (uint32_t)((slave << 1) | 1u));
+	i2c_wr(I2C_TRANSFER_LEN, 1);
+	i2c_wr(I2C_TRANSFER_LEN_AUX, 0);
+	i2c_wr(I2C_TRANSAC_LEN, 1);
+	i2c_wr(I2C_START, 1);
+
+	for (i = 0; i < 2000; i++) {
+		st = i2c_rd(I2C_INTR_STAT);
+		if (st & (I2C_INTR_COMP | I2C_INTR_ACKERR | I2C_INTR_HS_NACKERR)) {
+			break;
+		}
+		delay(5);
+	}
+	i2c_wr(I2C_INTR_STAT, st);
+	if (!(st & I2C_INTR_COMP) || (st & (I2C_INTR_ACKERR | I2C_INTR_HS_NACKERR))) {
+		return -2;
 	}
 	*val = (uint8_t)(i2c_rd(I2C_DATA_PORT) & 0xffu);
 	return 0;
@@ -165,8 +188,20 @@ mtk_charger_init(void)
 		printf("mtkchg: could not map i2c5\n");
 		return;
 	}
-	if (i2c5_read_reg(MT6360_SLAVE_ADDR, MT6360_REG_DEV_INFO, &dev_id) != 0) {
-		printf("mtkchg: MT6360 @ 0x34 did not ack on i2c5 (intr %#x)\n", i2c_rd(I2C_INTR_STAT));
+	volatile uint32_t *infra = (volatile uint32_t *)ml_io_map((vm_offset_t)hakios_board()->blocks.infracfg_ao, 0x1000);
+	printf("mtkchg: pre infra cg0=%#x cg1=%#x cg2=%#x cg3=%#x i2c5[04=%#x 0c=%#x 20=%#x 30=%#x 70=%#x 94=%#x]\n",
+	    infra ? infra[0x90/4] : 0, infra ? infra[0x94/4] : 0,
+	    infra ? infra[0xac/4] : 0, infra ? infra[0xc8/4] : 0,
+	    i2c_rd(0x04), i2c_rd(0x0c), i2c_rd(0x20), i2c_rd(0x30), i2c_rd(0x70), i2c_rd(0x94));
+	/* Un-gate I2C5 clock in infracfg_ao (SW_CG_1 bit 16 / SW_CG_0 bit 11) and soft-reset I2C5 */
+	if (infra) {
+		infra[0x8c / 4] = (1u << 16);
+		__asm__ volatile("dsb sy" ::: "memory");
+	}
+	int rc = i2c5_read_reg(MT6360_SLAVE_ADDR, MT6360_REG_DEV_INFO, &dev_id);
+	if (rc != 0) {
+		printf("mtkchg: MT6360 @ 0x34 did not ack on i2c5 (rc=%d intr=%#x fifo=%#x)\n",
+		    rc, i2c_rd(I2C_INTR_STAT), i2c_rd(0x30));
 		return;
 	}
 	i2c5_read_reg(MT6360_SLAVE_ADDR, MT6360_REG_CHG_CTRL2, &c2);
