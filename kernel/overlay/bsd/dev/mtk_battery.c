@@ -167,13 +167,16 @@ gauge_latch(int16_t *current, uint32_t *charge)
 	uint16_t con1 = 0, got = 0, low = 0, high = 0, cur = 0;
 	bool ok;
 
+	uint32_t car0 = strcmp(hakios_board()->soc, "mt6785") == 0 ? 0x0d16 : MT6358_FGADC_CAR_CON0;
+	uint32_t car1 = strcmp(hakios_board()->soc, "mt6785") == 0 ? 0x0d18 : MT6358_FGADC_CAR_CON1;
+
 	if (!pmic_read(MT6358_FGADC_CON1, &con1)) {
 		return false;
 	}
 	con1 &= (uint16_t)~(FGADC_CON1_READ | FGADC_CON1_CLEAR | FGADC_CON1_LATCHED);
 	ok = pmic_write(MT6358_FGADC_CON1, con1 | FGADC_CON1_READ) &&
 	    pmic_until(MT6358_FGADC_CON1, FGADC_CON1_LATCHED, FGADC_CON1_LATCHED, 100, &got) &&
-	    pmic_read(MT6358_FGADC_CUR_CON0, &cur) && pmic_read(MT6358_FGADC_CAR_CON0, &low) && pmic_read(MT6358_FGADC_CAR_CON1, &high);
+	    pmic_read(MT6358_FGADC_CUR_CON0, &cur) && pmic_read(car0, &low) && pmic_read(car1, &high);
 	/* let go, whatever happened */
 	(void)pmic_write(MT6358_FGADC_CON1, con1 | FGADC_CON1_CLEAR);
 	(void)pmic_until(MT6358_FGADC_CON1, FGADC_CON1_LATCHED, 0, 100, &got);
@@ -252,7 +255,8 @@ mtkbatt_thread(__unused void *arg, __unused wait_result_t wr)
 		if (good == 0) {
 			continue;       /* nothing is said to the system on a look that read nothing: it keeps what it had */
 		}
-		mv = (int32_t)((int64_t)(sum / good) * COUNT_NV / 1000000);
+		int32_t count_nv = strcmp(hakios_board()->soc, "mt6785") == 0 ? 192261 : COUNT_NV;
+		mv = (int32_t)((int64_t)(sum / good) * count_nv / 1000000);
 		if (mv < 2500 || mv > 4700) {
 			printf("mtkbatt: BATADC %d counts would be %d mV: not a cell's voltage, not given\n", sum / good, mv);
 			continue;

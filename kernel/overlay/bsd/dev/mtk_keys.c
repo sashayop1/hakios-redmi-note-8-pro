@@ -330,6 +330,7 @@ static void
 keys_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	uint32_t log = 0, presses = 0;
+	uint32_t top_reg = strcmp(hakios_board()->soc, "mt6785") == 0 ? 0x2a : MT6358_TOPSTATUS;
 
 	PE_parse_boot_argn("keylog", &log, sizeof(log));
 	kpd = ml_io_map(KPD_PHYS, 0x1000);
@@ -351,7 +352,7 @@ keys_thread(__unused void *parameter, __unused wait_result_t result)
 		uint32_t mem = rd(kpd, KP_MEM1), top = PWRKEY_DEB;
 		bool now[3];
 
-		(void)pmic_read(MT6358_TOPSTATUS, &top);
+		(void)pmic_read(top_reg, &top);
 		now[0] = !(mem & (1u << 0));
 		now[1] = !(mem & (1u << 1));
 		now[2] = !(top & PWRKEY_DEB);
