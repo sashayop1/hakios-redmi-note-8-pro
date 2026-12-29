@@ -245,6 +245,12 @@ nvt_thread(__unused void *parameter, __unused wait_result_t result)
 
 	for (unsigned tick = 1;; tick++) {
 		if (nvt_read(NVT_EVENT_BUF_ADDR, buf + 1, 30)) {
+			static uint8_t prev_b1 = 0xff;
+			if (buf[1] != prev_b1 && touches < 10) {
+				printf("nvt: raw %02x %02x %02x %02x %02x %02x\n",
+				    buf[1], buf[2], buf[3], buf[4], buf[5], buf[6]);
+				prev_b1 = buf[1];
+			}
 			process_report(buf);
 		}
 		if (tick % (60 * (1000000 / poll_us)) == 0) {

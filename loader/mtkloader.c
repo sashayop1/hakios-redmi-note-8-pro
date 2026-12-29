@@ -3753,11 +3753,8 @@ static void nvt_probe(void)
 		}
 	}
 
-	/* nvt_boot_ready -> start firmware */
+	/* nvt_boot_ready (hw_crc=1) */
 	nvt_write_byte(0x3f10d, 0x01);
-	dbg_delay_ms(5);
-	nvt_write_byte(0x3f10d, 0x00);
-	nvt_write_byte(0x3f10e, 0xa0);
 	dbg_delay_ms(200);
 
 	nvt_read_mem(0x21c50, buf, 4);
