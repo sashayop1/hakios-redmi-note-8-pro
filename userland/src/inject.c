@@ -1361,7 +1361,9 @@ brightness_fixes(void)
 }
 
 static io_connect_t g_fb_bl_conn = IO_OBJECT_NULL;
+static float g_cur_brightness = 1.0f;
 static BOOL (*orig_bsi_set_prop)(id, SEL, CFTypeRef, CFStringRef, id);
+static CFTypeRef (*orig_bsi_copy_prop)(id, SEL, CFStringRef, id);
 
 static BOOL
 hook_bsi_set_prop(id self, SEL _cmd, CFTypeRef property, CFStringRef key, id client)
@@ -1376,6 +1378,7 @@ hook_bsi_set_prop(id self, SEL _cmd, CFTypeRef property, CFStringRef key, id cli
 		    CFNumberGetValue((CFNumberRef)num, kCFNumberFloatType, &b)) {
 			if (b < 0.0f) b = 0.0f;
 			if (b > 1.0f) b = 1.0f;
+			g_cur_brightness = b;
 			if (g_fb_bl_conn == IO_OBJECT_NULL) {
 				io_service_t svc = IOServiceGetMatchingService(MACH_PORT_NULL,
 				    IOServiceMatching("MiniIOMobileFramebuffer"));
@@ -1397,6 +1400,23 @@ hook_bsi_set_prop(id self, SEL _cmd, CFTypeRef property, CFStringRef key, id cli
 	return ok;
 }
 
+static CFTypeRef
+hook_bsi_copy_prop(id self, SEL _cmd, CFStringRef key, id client)
+{
+	CFTypeRef res = orig_bsi_copy_prop ? orig_bsi_copy_prop(self, _cmd, key, client) : NULL;
+	if (res == NULL && key != NULL && CFGetTypeID(key) == CFStringGetTypeID() &&
+	    CFStringCompare(key, CFSTR("DisplayBrightness"), 0) == kCFCompareEqualTo) {
+		CFStringRef keys[1] = { CFSTR("Brightness") };
+		CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberFloatType, &g_cur_brightness);
+		CFDictionaryRef d = CFDictionaryCreate(kCFAllocatorDefault,
+		    (const void **)keys, (const void **)&num, 1,
+		    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		if (num) CFRelease(num);
+		return d;
+	}
+	return res;
+}
+
 static void
 backlight_slider_hook(void)
 {
@@ -1406,6 +1426,12 @@ backlight_slider_hook(void)
 		orig_bsi_set_prop = (BOOL (*)(id, SEL, CFTypeRef, CFStringRef, id))method_getImplementation(m);
 		method_setImplementation(m, (IMP)hook_bsi_set_prop);
 		say("hakios: hooked -[BrightnessSystemInternal setProperty:forKey:client:]\n");
+	}
+	Method mc = cls ? class_getInstanceMethod(cls, sel_registerName("copyPropertyForKey:client:")) : NULL;
+	if (mc != NULL) {
+		orig_bsi_copy_prop = (CFTypeRef (*)(id, SEL, CFStringRef, id))method_getImplementation(mc);
+		method_setImplementation(mc, (IMP)hook_bsi_copy_prop);
+		say("hakios: hooked -[BrightnessSystemInternal copyPropertyForKey:client:]\n");
 	}
 }
 

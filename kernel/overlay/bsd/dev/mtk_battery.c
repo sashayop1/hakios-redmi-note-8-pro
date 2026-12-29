@@ -261,7 +261,11 @@ mtkbatt_thread(__unused void *arg, __unused wait_result_t wr)
 			printf("mtkbatt: BATADC %d counts would be %d mV: not a cell's voltage, not given\n", sum / good, mv);
 			continue;
 		}
+		extern volatile int g_mtk_charger_online;
 		charger = pmic_read(MT6358_CHR_CON0, &chr) && (chr & CHR_CON0_CHRDET);
+		if (g_mtk_charger_online >= 0) {
+			charger = g_mtk_charger_online > 0;
+		}
 		current = gauge_latch(&gauge, &charge);
 		if (current) {
 			ma = (int32_t)((int64_t)gauge * FG_COUNT_NA / 1000000);

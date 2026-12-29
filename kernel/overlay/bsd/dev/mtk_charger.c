@@ -148,6 +148,8 @@ i2c5_write_reg(uint8_t slave, uint8_t reg, uint8_t val)
 	return 0;
 }
 
+volatile int g_mtk_charger_online = -1;
+
 static void
 mtk_charger_thread(void *arg __unused, wait_result_t wr __unused)
 {
@@ -163,9 +165,9 @@ mtk_charger_thread(void *arg __unused, wait_result_t wr __unused)
 		}
 		if (i2c5_read_reg(MT6360_SLAVE_ADDR, MT6360_REG_CHG_CTRL3, &c3) == 0 &&
 		    i2c5_read_reg(MT6360_SLAVE_ADDR, MT6360_REG_CHG_STAT, &st) == 0) {
-			/* Periodically keep alive silently unless debugging */
+			/* CHG_STAT[7:6]: 01=charging, 10=done; bit 1: VBUS_RDY */
+			g_mtk_charger_online = ((st & 0xc0u) == 0x40u || (st & 0xc0u) == 0x80u || (st & 0x02u)) ? 1 : 0;
 			(void)c3;
-			(void)st;
 		}
 	}
 }
@@ -208,6 +210,7 @@ mtk_charger_init(void)
 	i2c5_read_reg(MT6360_SLAVE_ADDR, MT6360_REG_CHG_CTRL3, &c3);
 	i2c5_read_reg(MT6360_SLAVE_ADDR, MT6360_REG_CHG_CTRL13, &c13);
 	i2c5_read_reg(MT6360_SLAVE_ADDR, MT6360_REG_CHG_STAT, &st);
+	g_mtk_charger_online = ((st & 0xc0u) == 0x40u || (st & 0xc0u) == 0x80u || (st & 0x02u)) ? 1 : 0;
 
 	/* Disable charger WDT (bit 7 of CHG_CTRL13) and ensure CHG_EN (bit 0 of CHG_CTRL2) */
 	if (c13 & 0x80u) {
