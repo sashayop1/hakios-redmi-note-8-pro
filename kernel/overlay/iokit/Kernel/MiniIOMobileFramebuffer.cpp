@@ -307,6 +307,7 @@ public:
 	unsigned        fFront;                 /* which of the two the panel shows */
 	uint8_t *       fFlipVA[2];             /* each, where the frame drawn into it starts */
 	uint32_t        fFlipPA[2];             /* each, the address OVL0 is given */
+	uint32_t        fFlipReg;               /* OVL0 layer address register (L0 0xf40 or L1 0xf60) */
 	volatile uint32_t * fOvl;
 	void flipStart(void);
 	uint32_t        fPanelWidth, fPanelHeight, fRowBytes;
@@ -485,6 +486,7 @@ extern "C" {
 }
 #define FLIP_OVL0               (hakios_board()->blocks.disp_ovl0)
 #define FLIP_OVL_L0_ADDR        0xf40
+#define FLIP_OVL_L1_ADDR        0xf60
 #define FLIP_LK_FB_BASE         (hakios_board()->display.fb_base)      /* the board file's [display] */
 #define FLIP_LK_FB_SIZE         (hakios_board()->display.fb_size)
 extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
@@ -502,16 +504,26 @@ IOMobileFramebuffer::flipStart(void)
 		return;
 	}
 	fOvl = (volatile uint32_t *) ml_io_map(FLIP_OVL0, PAGE_SIZE);
-	scanned = fOvl != NULL ? fOvl[FLIP_OVL_L0_ADDR / 4] : 0;
+	fFlipReg = FLIP_OVL_L0_ADDR;
+	scanned = fOvl != NULL ? fOvl[fFlipReg / 4] : 0;
+	if (fOvl != NULL && scanned != (uint32_t) vinfo.v_physaddr && fOvl[FLIP_OVL_L1_ADDR / 4] == (uint32_t) vinfo.v_physaddr) {
+		fFlipReg = FLIP_OVL_L1_ADDR;
+		scanned = fOvl[fFlipReg / 4];
+	}
 	picture = (picture + PAGE_SIZE - 1) & ~(uint64_t) (PAGE_SIZE - 1);
 	if (scanned != (uint32_t) vinfo.v_physaddr || scanned < FLIP_LK_FB_BASE ||
 	    scanned + 2 * picture > FLIP_LK_FB_BASE + FLIP_LK_FB_SIZE) {
-		IOLog("MiniIOMobileFramebuffer: fb_flip: OVL0 reads %#x, the console's framebuffer is at %#llx: "
-		    "not flipping\n", scanned, (unsigned long long) vinfo.v_physaddr);
+		IOLog("MiniIOMobileFramebuffer: fb_flip: OVL0 (%#x) reads %#x, the console's framebuffer is at %#llx: "
+		    "not flipping\n", fFlipReg, scanned, (unsigned long long) vinfo.v_physaddr);
 		return;
 	}
-	second = ml_io_map_wcomb(scanned + picture, (vm_size_t) picture);
+	IOMemoryDescriptor * md = IOMemoryDescriptor::withPhysicalAddress(
+	    (IOPhysicalAddress)(scanned + picture), (IOByteCount)picture, kIODirectionOutIn);
+	IOMemoryMap * map = md != NULL ? md->createMappingInTask(kernel_task, 0, kIOMapAnywhere | kIOMapWriteCombineCache) : NULL;
+	second = map != NULL ? (vm_offset_t)map->getVirtualAddress() : 0;
 	if (second == 0) {
+		if (map != NULL) { map->release(); }
+		if (md != NULL) { md->release(); }
 		IOLog("MiniIOMobileFramebuffer: fb_flip: the second picture could not be mapped\n");
 		return;
 	}
@@ -1428,7 +1440,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	}
 	if (fFlip) {
 		fFront ^= 1;
-		fOvl[FLIP_OVL_L0_ADDR / 4] = fFlipPA[fFront];
+		fOvl[fFlipReg / 4] = fFlipPA[fFront];
 		__builtin_arm_dsb(0xf);
 	}
 	drawn = mach_absolute_time();

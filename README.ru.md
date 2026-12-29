@@ -50,6 +50,7 @@ boot ROM -> preloader -> LK (штатный, не тронут)
 
 | Пакет | Устройство | SoC | Состояние |
 | --- | --- | --- | --- |
+| `begonia` | Xiaomi Redmi Note 8 Pro | Helio G90T (MT6785) | Загружается до рабочего стола iOS 16.5; UFS, экран, тач Novatek, Mali-G76 MC4 + Metal/Panfrost, кнопки, батарея, зарядка MT6360, USB-логи MTU3. |
 | `x6826b` | Infinix Hot 20 | Helio G85 (MT6768) | Загружается до домашнего экрана; тач, GPU, Wi-Fi, поиск Bluetooth, батарея. |
 
 Что работает на каждом телефоне, что и когда на нём проверено — в README пакета в ветке `devices`.
@@ -84,6 +85,11 @@ Apple. Файлы системного образа вы скачиваете с
 [hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel). Тем, у кого есть ветки оттуда:
 [docs/migrating.md](docs/migrating.md) — что куда переехало, [CHANGELOG.md](CHANGELOG.md) — что
 изменилось. Qualcomm-часть проекта — [xnu-kernel-qcom](https://github.com/oosexgang/xnu-kernel-qcom).
+
+## Авторы
+
+- **[sashayop1 (KenTexno)](https://github.com/sashayop1)** — автор и мейнтейнер порта для Xiaomi Redmi Note 8 Pro (`begonia`).
+- **Antigravity (Google DeepMind)** — ИИ-ассистент, с помощью которого создавался и отлаживался этот проект (драйверы, патчи ядра и загрузчика, портирование под MT6785).
 
 ## Лицензии
 

@@ -50,6 +50,7 @@ How the pieces fit together: [docs/architecture.md](docs/architecture.md).
 
 | Package | Device | SoC | State |
 | --- | --- | --- | --- |
+| `begonia` | Xiaomi Redmi Note 8 Pro | Helio G90T (MT6785) | Boots to iOS 16.5 home screen; UFS, display, Novatek touch, Mali-G76 MC4 + Metal/Panfrost, buttons, battery, MT6360 charger, MTU3 USB log stream. |
 | `x6826b` | Infinix Hot 20 | Helio G85 (MT6768) | Boots to the home screen; touch, GPU, Wi-Fi, Bluetooth scan, battery. |
 
 What works on each phone, what was verified on it and when, is in the package's own README on the
@@ -102,6 +103,11 @@ The port grew out of a working tree called darwin-redwood, the first phone's, an
 branch from there: [docs/migrating.md](docs/migrating.md) says where everything went, and
 [CHANGELOG.md](CHANGELOG.md) what changed. The Qualcomm side of the project is
 [xnu-kernel-qcom](https://github.com/oosexgang/xnu-kernel-qcom).
+
+## Authors & Credits
+
+- **[sashayop1 (KenTexno)](https://github.com/sashayop1)** — maintainer and creator of the `begonia` (Xiaomi Redmi Note 8 Pro) port.
+- **Antigravity (Google DeepMind)** — AI coding assistant used to bring up drivers, kernel/loader patches, and hardware porting for `begonia` (MT6785).
 
 ## Licences
 

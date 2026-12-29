@@ -7,7 +7,7 @@ name = "begonia"
 description = "Xiaomi Redmi Note 8 Pro (begonia)"
 soc = "mt6785"
 
-features = ["touch-nvt", "gpu-mali-g76", "keys-mt6358", "battery-mt6358"]
+features = ["touch-nvt", "gpu-mali-g76", "keys-mt6358", "battery-mt6358", "display-ovl-flip", "charger-mt6360", "usb-mtu3"]
 
 [loader]
 kernel_load = 0x40080000            # /proc/iomem "Kernel code" & boot.img header kaddr
@@ -52,4 +52,4 @@ design_uah = 4500000
 android_device = "OP60F9L1"         # `adb shell getprop ro.product.device` on current ROM
 cpus = 7
 seconds = 150
-bootargs = ["ufs_root=1", "fbscale=2", "fbfit=1", "touchscreen=3", "mali=1", "buttons=2", "mtkbatt=1"]
+bootargs = ["ufs_root=1", "fbscale=2", "fbfit=1", "fb_threads=6", "fb_filter=0", "fb_flip=1", "touchscreen=3", "mali=1", "metal=1", "buttons=2", "mtkbatt=1"]

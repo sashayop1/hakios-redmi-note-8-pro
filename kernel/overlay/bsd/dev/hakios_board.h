@@ -45,6 +45,8 @@ enum {
 	HAKIOS_HAS_CAMERA_S5KJN1    = 1u << 10, /* a Samsung S5K JN1 on CSI through SENINF and CAMSV (mtkcam=1) */
 	HAKIOS_HAS_TOUCH_NVT        = 1u << 11, /* a Novatek NT36672A on SPI5 (touchscreen=3) */
 	HAKIOS_HAS_GPU_MALI_G76     = 1u << 12, /* a Mali-G76 MC4 in MT6785 MFG0..5 power domains (mali=1) */
+	HAKIOS_HAS_CHARGER_MT6360   = 1u << 13, /* an MT6360 sub-PMIC charger on I2C5 @ 0x34 (mtkchg=1) */
+	HAKIOS_HAS_USB_MTU3         = 1u << 14, /* MediaTek MTU3 USB2/3 device controller (mtkusb=1) */
 };
 
 struct hakios_board {
@@ -64,7 +66,8 @@ struct hakios_board {
 	struct {
 		uint64_t topckgen, infracfg_ao, gpio, spm, toprgu, apmixed, pwrap, keypad;
 		uint64_t scp_sram, scp_cfg, scp_clkctrl;
-		uint64_t ap_dma_btif_tx, i2c2, btif, i2c4, spi2, spi5, msdc0, msdc1, mipi_rx;
+		uint64_t ap_dma_btif_tx, i2c2, btif, i2c4, i2c5, spi2, spi5, msdc0, msdc1, mipi_rx;
+		uint64_t mtu3, mtu3_ippc, usb_phy;
 		uint64_t mfgcfg, mali;
 		uint64_t mmsys, disp_mutex0, smi_common, disp_ovl0;
 		uint64_t conn, conn_mcu, conn_hif_on, conn_top_misc_off, conn_wbg, conn_misc_on;
@@ -82,6 +85,12 @@ struct hakios_board {
 	struct {
 		uint32_t design_uah;
 	} battery;
+
+	/* ramoops console ringbuffer (board: [ramoops]) */
+	struct {
+		uint64_t console, pmsg;
+		uint32_t console_size, pmsg_size;
+	} ramoops;
 
 	/* CONNSYS's memory outside the kernel's (board: [connsys]): what Android's kernel reserved for it */
 	struct {

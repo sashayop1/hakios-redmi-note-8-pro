@@ -67,7 +67,7 @@ SOC_SCHEMA = {
                  'psci': (('smc', 'hvc'), True), 'debug_core0': (A, False)},
     'blocks': {key: (A, False) for key in (
         'topckgen', 'infracfg_ao', 'gpio', 'spm', 'toprgu', 'apmixed', 'pwrap', 'keypad', 'scp_sram', 'scp_cfg',
-        'scp_clkctrl', 'ap_dma_btif_tx', 'i2c2', 'btif', 'i2c4', 'spi2', 'spi5', 'msdc0', 'msdc1', 'mipi_rx', 'mfgcfg',
+        'scp_clkctrl', 'ap_dma_btif_tx', 'i2c2', 'btif', 'i2c4', 'i2c5', 'spi2', 'spi5', 'msdc0', 'msdc1', 'mipi_rx', 'mtu3', 'mtu3_ippc', 'usb_phy', 'mfgcfg',
         'mali', 'mmsys', 'disp_mutex0', 'smi_common', 'disp_ovl0', 'conn', 'conn_mcu', 'conn_hif_on',
         'conn_top_misc_off', 'conn_wbg', 'conn_misc_on', 'camsys', 'smi_larb3', 'seninf', 'camsv0', 'camsv1')},
     'cpufreq': {'armpll_big_con1': (X, True), 'big_mhz': (D, True)},
@@ -103,6 +103,8 @@ FEATURE_BLOCKS = {
                       'mipi_rx', 'seninf', 'camsv1', 'smi_larb3', 'i2c4'),
     'battery-mt6358': ('pwrap',),
     'display-ovl-flip': ('disp_ovl0',),
+    'charger-mt6360': ('i2c5',),
+    'usb-mtu3': ('mtu3', 'mtu3_ippc', 'usb_phy'),
 }
 FEATURE_SECTIONS = {'battery-mt6358': ('battery',), 'connsys-mt6631': ('connsys',), 'display-ovl-flip': ('display',),
                     'touch-td4160': ('display',), 'emmc-msdc': ('loader',)}
@@ -116,13 +118,15 @@ FEATURE_BOOTARGS = {
     'camera-s5kjn1': 'mtkcam=1',
     'battery-mt6358': 'mtkbatt=1',
     'display-ovl-flip': 'fb_flip=1',
+    'charger-mt6360': 'mtkchg=1',
+    'usb-mtu3': 'mtkusb=1',
 }
 # drivers of one part, wired the way one phone has it (docs/drivers.md)
 PART_DRIVERS = ('touch', 'camera', 'connsys')
 # the loader's own parts of a feature, compiled in only for a board that lists it
 LOADER_FEATURES = ('touch-td4160', 'connsys-mt6631', 'gpu-mali-g52', 'camera-s5kjn1')
 # the board's sections the kernel's table carries, and the loader's header with the prefix of each
-TABLE_SECTIONS = ('display', 'battery', 'connsys')
+TABLE_SECTIONS = ('display', 'battery', 'connsys', 'ramoops')
 HEADER_SECTIONS = (('platform', 'HAKIOS_SOC_'), ('blocks', 'HAKIOS_SOC_'), ('cpufreq', 'HAKIOS_SOC_'),
                    ('loader', 'HAKIOS_LOADER_'), ('ramoops', 'HAKIOS_RAMOOPS_'), ('display', 'HAKIOS_DISPLAY_'),
                    ('fbdiag', 'HAKIOS_FBDIAG_'))
