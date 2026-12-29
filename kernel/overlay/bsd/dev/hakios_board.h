@@ -44,6 +44,7 @@ enum {
 	HAKIOS_HAS_CONNSYS_MT6631   = 1u << 9,  /* CONNSYS with an MT6631: Wi-Fi and Bluetooth (connsys_step=N) */
 	HAKIOS_HAS_CAMERA_S5KJN1    = 1u << 10, /* a Samsung S5K JN1 on CSI through SENINF and CAMSV (mtkcam=1) */
 	HAKIOS_HAS_TOUCH_NVT        = 1u << 11, /* a Novatek NT36672A on SPI5 (touchscreen=3) */
+	HAKIOS_HAS_GPU_MALI_G76     = 1u << 12, /* a Mali-G76 MC4 in MT6785 MFG0..5 power domains (mali=1) */
 };
 
 struct hakios_board {

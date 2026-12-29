@@ -272,30 +272,37 @@ wait_for(vm_offset_t base, uint32_t at, uint32_t mask, uint32_t want, uint32_t m
 static const struct {
 	const char *name;
 	uint32_t con, status;
-	bool sram;
+	int sram_bits;
 } domains[4] = {
-	{ "MFG_ASYNC", 0x334, 1u << 14, false },
-	{ "MFG", 0x338, 1u << 11, true },
-	{ "MFG_CORE0", 0x34c, 1u << 12, true },
-	{ "MFG_CORE1", 0x310, 1u << 13, true },
+	{ "MFG_ASYNC", 0x334, 1u << 14, 0 },
+	{ "MFG", 0x338, 1u << 11, 1 },
+	{ "MFG_CORE0", 0x34c, 1u << 12, 1 },
+	{ "MFG_CORE1", 0x310, 1u << 13, 1 },
+}, domains_g76[6] = {
+	{ "MFG0", 0x328, 1u << 4,  0 },
+	{ "MFG1", 0x32c, 1u << 7,  2 },
+	{ "MFG2", 0x330, 1u << 20, 1 },
+	{ "MFG3", 0x334, 1u << 22, 1 },
+	{ "MFG4", 0x338, 1u << 23, 1 },
+	{ "MFG5", 0x350, 1u << 13, 1 },
 };
 
 static bool
-domain_on(unsigned i)
+domain_on(uint32_t pwr_sta, uint32_t pwr_sta_2nd, uint32_t con, uint32_t bit, int sram_bits)
 {
-	uint32_t con = domains[i].con, bit = domains[i].status;
-
 	wr(spm, con, rd(spm, con) | PWR_ON);
 	wr(spm, con, rd(spm, con) | PWR_ON_2ND);
-	if (!wait_for(spm, PWR_STATUS, bit, bit, 20) || !wait_for(spm, PWR_STATUS_2ND, bit, bit, 20)) {
+	if (!wait_for(spm, pwr_sta, bit, bit, 20) || !wait_for(spm, pwr_sta_2nd, bit, bit, 20)) {
 		return false;
 	}
 	wr(spm, con, rd(spm, con) & ~PWR_CLK_DIS);
 	wr(spm, con, rd(spm, con) & ~PWR_ISO);
 	wr(spm, con, rd(spm, con) | PWR_RST_B);
-	if (domains[i].sram) {
-		wr(spm, con, rd(spm, con) & ~PWR_SRAM_PDN);
-		return wait_for(spm, con, PWR_SRAM_ACK, 0, 20);
+	for (int b = 0; b < sram_bits; b++) {
+		wr(spm, con, rd(spm, con) & ~(1u << (8 + b)));
+		if (!wait_for(spm, con, 1u << (12 + b), 0, 20)) {
+			return false;
+		}
 	}
 	return true;
 }
@@ -520,17 +527,34 @@ mali_up(void)
 	spm = ml_io_map(SPM_PHYS, 0x1000);
 
 	/* 1: the clock; 2: power */
-	wr(topckgen, 0x58, 3u | (1u << 7));     /* CLK_CFG_1_CLR: mfg_sel's source and its gate */
-	wr(topckgen, 0x54, 2u);                 /* CLK_CFG_1_SET: syspll_d3 */
-	reached = 1;
-	for (unsigned i = 0; i < 4; i++) {
-		if (!domain_on(i)) {
-			printf("mali: power domain %s did not come up (status %#x)\n", domains[i].name, rd(spm, PWR_STATUS));
-			return;
+	if (hakios_board_has(HAKIOS_HAS_GPU_MALI_G76)) {
+		wr(topckgen, 0x58, (3u << 16) | (1u << 23));    /* CK_CFG_3_CLR: mfg_sel + pdn */
+		wr(topckgen, 0x54, 3u << 16);                   /* CK_CFG_3_SET: mainpll_d5 */
+		wr(topckgen, 0x04, 1u << 14);                   /* CLK_CFG_UPDATE: mfg_sel */
+		reached = 1;
+		for (unsigned i = 0; i < 6; i++) {
+			if (!domain_on(0x160, 0x164, domains_g76[i].con, domains_g76[i].status, domains_g76[i].sram_bits)) {
+				printf("mali: power domain %s did not come up (status %#x)\n", domains_g76[i].name, rd(spm, 0x160));
+				return;
+			}
+			if (i == 1) {
+				wr(infracfg, 0x2a4, (1u << 21) | (1u << 22));
+				wr(infracfg, 0x2ac, (1u << 19) | (1u << 20) | (1u << 21));
+			}
 		}
-		if (i == 1) {
-			wr(infracfg, 0x2a4, (1u << 21) | (1u << 22));   /* bus protection, released */
-			wr(infracfg, 0x2a4, 1u << 25);
+	} else {
+		wr(topckgen, 0x58, 3u | (1u << 7));     /* CLK_CFG_1_CLR: mfg_sel's source and its gate */
+		wr(topckgen, 0x54, 2u);                 /* CLK_CFG_1_SET: syspll_d3 */
+		reached = 1;
+		for (unsigned i = 0; i < 4; i++) {
+			if (!domain_on(PWR_STATUS, PWR_STATUS_2ND, domains[i].con, domains[i].status, domains[i].sram_bits)) {
+				printf("mali: power domain %s did not come up (status %#x)\n", domains[i].name, rd(spm, PWR_STATUS));
+				return;
+			}
+			if (i == 1) {
+				wr(infracfg, 0x2a4, (1u << 21) | (1u << 22));   /* bus protection, released */
+				wr(infracfg, 0x2a4, 1u << 25);
+			}
 		}
 	}
 	reached = 2;
@@ -1141,7 +1165,8 @@ mtk_mali_init(void)
 	if (!PE_parse_boot_argn("mali", &on, sizeof(on)) || on == 0) {
 		return;
 	}
-	if (!hakios_board_wants(HAKIOS_HAS_GPU_MALI_G52, "mali=1")) {
+	if (!hakios_board_has(HAKIOS_HAS_GPU_MALI_G52) &&
+	    !hakios_board_wants(HAKIOS_HAS_GPU_MALI_G76, "mali=1")) {
 		return;
 	}
 	if (kernel_thread_start(mali_thread, NULL, &thread) == KERN_SUCCESS) {

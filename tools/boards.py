@@ -95,6 +95,7 @@ FEATURE_BLOCKS = {
     'touch-nvt': ('spi5', 'gpio'),
     'keys-mt6358': ('keypad', 'pwrap', 'apmixed', 'topckgen'),
     'gpu-mali-g52': ('topckgen', 'infracfg_ao', 'spm', 'mfgcfg', 'mali'),
+    'gpu-mali-g76': ('topckgen', 'infracfg_ao', 'spm', 'mfgcfg', 'mali'),
     'connsys-mt6631': ('spm', 'pwrap', 'gpio', 'toprgu', 'infracfg_ao', 'btif', 'ap_dma_btif_tx', 'conn', 'conn_mcu',
                        'conn_hif_on', 'conn_top_misc_off', 'conn_wbg', 'conn_misc_on'),
     'scp-sensors': ('scp_sram', 'scp_cfg', 'scp_clkctrl', 'topckgen', 'infracfg_ao'),
