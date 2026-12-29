@@ -3721,29 +3721,59 @@ static uint32_t rd_le32(const uint8_t *p)
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+static void nvt_write_bytes(uint32_t addr, const uint8_t *data, uint32_t len)
+{
+	uint8_t tx[16];
+	if (len + 1 > sizeof(tx)) return;
+	tx[0] = (uint8_t)((addr & 0x7f) | 0x80);
+	for (uint32_t i = 0; i < len; i++) tx[1 + i] = data[i];
+	nvt_set_page(addr);
+	nvt_spi5_xfer(tx, NULL, 1 + len, 0);
+}
+
+static void nvt_set_bld_crc_bank(uint32_t des_addr, uint32_t sram_addr,
+		uint32_t len_addr, uint32_t sz_m1, uint32_t crc_addr, uint32_t crc)
+{
+	uint8_t b[4];
+	b[0] = (uint8_t)(sram_addr & 0xff);
+	b[1] = (uint8_t)((sram_addr >> 8) & 0xff);
+	b[2] = (uint8_t)((sram_addr >> 16) & 0xff);
+	nvt_write_bytes(des_addr, b, 3);
+	b[0] = (uint8_t)(sz_m1 & 0xff);
+	b[1] = (uint8_t)((sz_m1 >> 8) & 0xff);
+	nvt_write_bytes(len_addr, b, 2);
+	b[0] = (uint8_t)(crc & 0xff);
+	b[1] = (uint8_t)((crc >> 8) & 0xff);
+	b[2] = (uint8_t)((crc >> 16) & 0xff);
+	b[3] = (uint8_t)((crc >> 24) & 0xff);
+	nvt_write_bytes(crc_addr, b, 4);
+}
+
 static void nvt_probe(void)
 {
 	uint8_t buf[16] = { 0 };
 	uint32_t hdr_end = rd_le32(nvt_fw_bin);
 	uint32_t ilm_bin = hdr_end;
 	uint32_t ilm_sram = rd_le32(nvt_fw_bin + 4);
-	uint32_t ilm_sz = rd_le32(nvt_fw_bin + 8) + 1;
+	uint32_t ilm_sz_m1 = rd_le32(nvt_fw_bin + 8);
+	uint32_t ilm_crc = rd_le32(nvt_fw_bin + 0x18);
 	uint32_t dlm_bin = rd_le32(nvt_fw_bin + 12);
 	uint32_t dlm_sram = rd_le32(nvt_fw_bin + 16);
-	uint32_t dlm_sz = rd_le32(nvt_fw_bin + 20) + 1;
+	uint32_t dlm_sz_m1 = rd_le32(nvt_fw_bin + 20);
+	uint32_t dlm_crc = rd_le32(nvt_fw_bin + 0x1c);
+
+	/* nvt_bootloader_reset */
+	nvt_write_byte(0x3f0fe, 0x69);
+	dbg_delay_ms(35);
 
 	nvt_read_mem(0x1f64e, buf, 6);
 	out("nvt id=");
 	for (int i = 0; i < 6; i++) { out_hex(buf[i]); out(" "); }
 	out("\n");
 
-	/* sw_reset_idle */
-	nvt_write_byte(0x3f0fe, 0xaa);
-	dbg_delay_ms(15);
-
-	out("nvt uploading ilm="); out_hex(ilm_sz); out(" dlm="); out_hex(dlm_sz); out("\n");
-	nvt_write_sram(ilm_sram, nvt_fw_bin + ilm_bin, ilm_sz);
-	nvt_write_sram(dlm_sram, nvt_fw_bin + dlm_bin, dlm_sz);
+	out("nvt uploading ilm="); out_hex(ilm_sz_m1 + 1); out(" dlm="); out_hex(dlm_sz_m1 + 1); out("\n");
+	nvt_write_sram(ilm_sram, nvt_fw_bin + ilm_bin, ilm_sz_m1 + 1);
+	nvt_write_sram(dlm_sram, nvt_fw_bin + dlm_bin, dlm_sz_m1 + 1);
 	for (uint32_t p = 0x30; p + 16 <= hdr_end; p += 16) {
 		uint32_t sram = rd_le32(nvt_fw_bin + p);
 		uint32_t sz_m1 = rd_le32(nvt_fw_bin + p + 4);
@@ -3753,12 +3783,29 @@ static void nvt_probe(void)
 		}
 	}
 
+	/* nvt_set_bld_hw_crc */
+	nvt_set_bld_crc_bank(0x3f128, ilm_sram, 0x3f118, ilm_sz_m1, 0x3f100, ilm_crc);
+	nvt_set_bld_crc_bank(0x3f12c, dlm_sram, 0x3f130, dlm_sz_m1, 0x3f104, dlm_crc);
+
+	/* nvt_bld_crc_enable */
+	nvt_read_mem(0x3f30e, buf, 1);
+	nvt_write_byte(0x3f30e, (uint8_t)(buf[0] | 0x80u));
+
+	/* nvt_fw_crc_enable */
+	nvt_write_byte(0x21c60, 0x00);
+	nvt_write_byte(0x21c50, 0xae);
+
 	/* nvt_boot_ready (hw_crc=1) */
 	nvt_write_byte(0x3f10d, 0x01);
-	dbg_delay_ms(200);
+	dbg_delay_ms(100);
 
-	nvt_read_mem(0x21c50, buf, 4);
-	out("nvt rst_sts="); out_hex(buf[0]); out(" "); out_hex(buf[1]); out("\n");
+	uint8_t rst = 0;
+	for (int t = 0; t < 40; t++) {
+		nvt_read_mem(0x21c60, &rst, 1);
+		if (rst >= 0xa0 && rst <= 0xa5) break;
+		dbg_delay_ms(10);
+	}
+	out("nvt rst_sts="); out_hex(rst); out("\n");
 	nvt_read_mem(0x21c78, buf, 8);
 	out("nvt fwinfo=");
 	for (int i = 0; i < 8; i++) { out_hex(buf[i]); out(" "); }

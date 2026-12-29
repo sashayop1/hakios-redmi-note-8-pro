@@ -45,11 +45,11 @@ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 
 #define NVT_EVENT_BUF_ADDR      0x21c00u
 #define NVT_FWINFO_ADDR         0x21c78u
-#define MAX_FINGERS             5
+#define MAX_FINGERS             4
 
 static vm_offset_t spi, gpio;
 static uint32_t panel_w = 1080, panel_h = 2340, fit;
-static bool down[MAX_FINGERS];
+static bool down[MAX_FINGERS], spi_bit_shift;
 static uint32_t last_x[MAX_FINGERS], last_y[MAX_FINGERS];
 static unsigned reports, touches;
 
@@ -124,19 +124,22 @@ static bool
 nvt_read(uint32_t addr, uint8_t *out, uint32_t len)
 {
 	uint8_t tx[SPI_FIFO_BYTES], rx[SPI_FIFO_BYTES];
+	uint32_t extra = spi_bit_shift ? 1 : 0;
 
-	if (len + 2 > SPI_FIFO_BYTES) {
+	if (len + 2 + extra > SPI_FIFO_BYTES) {
 		return false;
 	}
-	for (uint32_t i = 0; i < len + 2; i++) {
+	for (uint32_t i = 0; i < len + 2 + extra; i++) {
 		tx[i] = 0xff;
 	}
 	tx[0] = (uint8_t)(addr & 0x7f);
-	if (!nvt_set_page(addr) || !spi_fifo(tx, rx, len + 2)) {
+	if (!nvt_set_page(addr) || !spi_fifo(tx, rx, len + 2 + extra)) {
 		return false;
 	}
 	for (uint32_t i = 0; i < len; i++) {
-		out[i] = rx[i + 2];
+		out[i] = spi_bit_shift
+		    ? (uint8_t)((rx[i + 2] << 1) | (rx[i + 3] >> 7))
+		    : rx[i + 2];
 	}
 	return true;
 }
@@ -219,7 +222,7 @@ process_report(const uint8_t *pt)
 static void
 nvt_thread(__unused void *parameter, __unused wait_result_t result)
 {
-	uint8_t buf[31];
+	uint8_t buf[30];
 	uint32_t poll_us = 8000;
 
 	PE_parse_boot_argn("touch_poll_us", &poll_us, sizeof(poll_us));
@@ -237,14 +240,18 @@ nvt_thread(__unused void *parameter, __unused wait_result_t result)
 	gpio = ml_io_map(GPIO_PHYS, GPIO_SIZE);
 
 	if (nvt_read(NVT_FWINFO_ADDR, buf, 8)) {
-		printf("nvt: fw_ver=0x%02x (%ux%u, %ux%u px), polling GPIO%u every %u us\n",
-		    buf[0], buf[2], buf[3], panel_w, panel_h, PIN_IRQ, poll_us);
+		if (buf[0] == 0x8d) {
+			spi_bit_shift = true;
+			nvt_read(NVT_FWINFO_ADDR, buf, 8);
+		}
+		printf("nvt: fw_ver=0x%02x (%ux%u, %ux%u px, shift=%d)\n",
+		    buf[0], buf[2], buf[3], panel_w, panel_h, spi_bit_shift ? 1 : 0);
 	} else {
 		printf("nvt: SPI5 read failed\n");
 	}
 
 	for (unsigned tick = 1;; tick++) {
-		if (nvt_read(NVT_EVENT_BUF_ADDR, buf + 1, 30)) {
+		if (nvt_read(NVT_EVENT_BUF_ADDR, buf + 1, 29)) {
 			static uint8_t prev_b1 = 0xff;
 			if (buf[1] != prev_b1 && touches < 10) {
 				printf("nvt: raw %02x %02x %02x %02x %02x %02x\n",
